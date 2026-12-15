@@ -4,9 +4,9 @@ The current state of catan-bots for the next session: read this first, and
 update it before finishing any prompt that changes something (see
 [CLAUDE.md](CLAUDE.md#project-status-log)).
 
-**Last updated:** 2026-12-14, by Claude, after logging what the self-play
-analysis can and cannot claim, and committing and pushing everything to
-`origin/cloud/training-scripts`.
+**Last updated:** 2026-12-15, by Claude, after moving the Lab's insight
+cards under the menu bar and pushing `lab/whatif` for the Render site
+(`main` has PR #5 merged as `f13481c`).
 
 ## Status
 
@@ -43,7 +43,13 @@ analysis can and cannot claim, and committing and pushing everything to
   1,000-game evaluations every 200 iterations. The league mix: 80% of games
   are pure self-play, and in the rest one to three seats go to a past
   snapshot (75%) or a greedy bot (25%).
-- **Graph run in progress** (started 2026-12-14 19:04 on the Mac):
+- **Graph run paused** (started 2026-12-14 19:04 on the Mac; stopped by
+  the user's request at 22:42, to continue on 2026-12-15) at iteration
+  473; **last checkpoint iteration 470, 33.3M of 50M decisions**. Resume
+  with `caffeinate -is uv run python -m catan_bots.training resume
+  runs/graph-50m-20261215-000438` (its `config.json` keeps
+  `update_chunk_size=2048`); about 1.5 hours remain at about 3.2k
+  decisions/s. Details:
   `runs/graph-50m-20261215-000438`, the graph network (width 64, 3 rounds)
   from scratch to 50M decisions, for comparison with the MLP at 50M. The
   user may stop it (Ctrl-C) and resume it with `uv run python -m
@@ -88,8 +94,8 @@ analysis can and cannot claim, and committing and pushing everything to
   93.5% and 94.5% against GreedySettler, 88.5% and 88.7% against
   GreedyTrader, and **25.2% [22.6, 28.0] and 25.7% [23.1, 28.5] against
   the frozen 500M-decision MLP: level with it after about 6% of its
-  training**, with the anchor caveat above. Iteration 428 (30.4M
-  decisions) at 22:25.
+  training**, with the anchor caveat above. The next evaluation is at
+  iteration 500.
 - **`update_chunk_size` setting:** each minibatch goes through the network
   in chunks of this many samples and the gradients add up before one step,
   so the update is the same (tested against unchunked updates) with less
@@ -99,6 +105,43 @@ analysis can and cannot claim, and committing and pushing everything to
   also returned to the system after each update. Measured 2026-12-14 on the synthetic 65,536-decision graph
   update: 13 s with chunks of 2,048 (peak 4.6 GB) or 1,024, and 13 s with
   no chunks (peak 10.4 GB) when the machine is not short of memory.
+- **Render static site "catan lab"** (2026-12-15, being set up by the user
+  in workspace "My Workspace"): publish directory `dashboard`, no build
+  command, root directory empty. It can only serve `dashboard/data/`
+  from a branch that has it: `lab/whatif` (pushed 2026-12-15) does; `main`
+  will once `lab/whatif` is merged.
+- **Insight cards moved to the top** (2026-12-15, at the user's request):
+  one compact row under the menu bar (number and headline; full text on
+  hover and in the inspector), no scrolling; checked at 1280, 1440 and
+  1600 pixels wide, where all ten fit in one row.
+- **What-if playouts** (2026-12-15, the user's choice to start the day:
+  "create a solid Catan Lab with the MLP" before resuming the graph run).
+  `analytics/whatif.py` rebuilds the exact position at a key moment by
+  replaying the game from its seed, takes the policy's 4 most likely
+  moves plus the move played, and plays each out to the end 200 times with
+  the policy in every seat. Playouts of a position share seeds across
+  candidates (same fresh dice, development deck order and move sampling),
+  so comparisons are paired. `CatanAECEnv.reseed(seed)` gives a copied
+  game its own future. Positions: each player's first settlement, the 5
+  biggest choice swings and the decisive moment per game (never the final,
+  winning move). `python -m catan_bots.analytics whatif` runs it
+  (`data/whatif/mlp-final`: 24 sample games, 214 positions, 837
+  candidates, about 40 minutes on 16 workers); `insights --whatif` adds it
+  to the dataset, and the Lab's replay shows a "What if" panel at those
+  moments (triangles under the chart) with a board preview on hover, a
+  "Key moments" list, and a deep dive with the biggest missed chances.
+  - **Fixed: a worker's first game did not replay.** Loading the policy
+    after seeding drew random initial weights from the game's stream.
+    `simulation` now builds the players before `seed_game`; a test checks
+    a worker's first game equals a cached-policy rerun. The 10,000-game
+    timeline was re-recorded (`data/simulations/mlp-final-timeline`, 12
+    workers, about 6 minutes) so every game replays exactly; the old one
+    is in the session scratchpad.
+  - **Fixed: the dashboard's data was never committed.** The `.gitignore`
+    rule `data/` also matched `dashboard/data/`, so PR #5 merged the
+    dashboard without `datasets.json` or `mlp-final.json`. The rule is now
+    `/data/` (simulation output only); `dashboard/data/` is committed on
+    `lab/whatif`.
 - **Win-probability dynamics and replay** (2026-12-14, at the user's
   request: the aggregates "don't reveal much"; the Lab should work like a
   chess engine showing the path to victory, answering the critical path
@@ -291,6 +334,29 @@ turns). Associations among its winners, not causes:
 - The robber moves 22.6 times a game, 44% of them by knights. It hits ore
   and brick on 6 and 8 hardest (about 1.7 visits per tile per game) and
   sheep on 2, 3 or 12 least (0.7 to 0.8); the desert gets 0.55.
+
+**What-if playouts** (2026-12-15, `data/whatif/mlp-final`: 214 key
+moments in the 24 sample games, the policy's 4 most likely moves plus the
+one played, 200 paired playouts each with the final MLP in every seat):
+
+- "Clearly better" means a paired lead over the move played of more than
+  three standard errors; with four alternatives a two-error bar flags
+  about 9% of positions by chance, three errors under 1%.
+- A clearly better move existed at 16% of moments, worth +19.5 points of
+  win probability on average when it did. By kind of moment: openings 31%
+  (96 positions), biggest swings 5% (94), decisive moments 0% (24). At a
+  two-error bar the shares were 46%, 14% and 21%, mostly chance beyond the
+  openings. **The policy's weakness is opening placement; its later moves
+  were almost always as good as the alternatives tried.**
+- The move played was the best of those compared at 36% of moments, and
+  the policy's own favourite at 36%; the move played was its favourite at
+  83% (median probability 0.91).
+- Biggest miss, game 5 turn 37: with every other seat unable to build,
+  Red took the richer free spot (Wood 6 · Ore 4, 8 pips; policy
+  probability 1.0) and won 41% of playouts. Building road 38–39 first
+  (probability 0.0) and settling the contested spot it opens (Ore 4 ·
+  Wheat 10, 6 pips), keeping the richer spot safely for later, won 92%:
+  Blue's share fell from 43% to 0. Claim the contested spot first.
 
 **How games are won** (2026-12-14, `dynamics` of dataset `mlp-final`,
 10,000 games of the final MLP in every seat; probabilities are the
@@ -542,21 +608,19 @@ baseline. That's one seed over a short run, so it settles nothing.
 
 ## Next steps
 
-1. **Compare the graph run with the MLP at 50M** when
+1. **Resume the graph run** (paused at checkpoint 470, 33.3M decisions;
+   command in Status) and, when it reaches 50M, **compare it with the MLP
+   at 50M** when
    `runs/graph-50m-20261215-000438` finishes: both greedy bots, the frozen
    MLP (one graph seat against three MLPs, and the reverse), the MLP's
    50M-point numbers from the tables above, and wall-clock time. Report
    the anchor caveat with the result.
-2. **Counterfactual "what if" from key positions (decided with the user,
-   2026-12-14; next after the graph run finishes, since it needs the CPU).**
-   From a recorded position, force each candidate move (city, settlement,
-   development card, trade, road), let the bot play the rest of the game
-   out many times from each branch, and compare win rates: a controlled
-   comparison from the identical position, the bot's own "path to
-   victory". Start with each sample game's decisive moment and biggest
-   swings, then show the result in the replay inspector next to the
-   critical-path table. This replaces association with evidence for "what
-   should I do here".
+2. **Build on the what-if playouts** (built 2026-12-15; see Status). Ideas:
+   more positions per game (every turn of the winner, or every opening
+   placement including second settlements); turn the opening finding into
+   a rule (what the better first settlements had that the chosen ones
+   lacked); playouts from user-chosen positions in the explorer; and a
+   playout check of the critical-path tables.
 3. **Rerun the dynamics with mixed tables** (MLP, graph network and
    baselines together) to see which findings hold against different
    opponents, not only at a table of four copies of one bot.
@@ -577,9 +641,8 @@ baseline. That's one seed over a short run, so it settles nothing.
 6. **Optionally, a longer exploiter at a middle rate** (5e-5 to 1e-4, 50M+
    decisions, about 1.5 hours at 10k decisions/s) to make the "no weakness"
    finding firmer.
-7. **Open a PR for `cloud/training-scripts` when the user asks.** Everything
-   so far was committed and pushed to `origin/cloud/training-scripts` on
-   2026-12-14 at the user's request.
+7. **Merge `lab/whatif` into `main`** (the user merges PRs), so the Render
+   site can deploy from `main`.
 8. **Graph network speed.** The memory problem is fixed with
    `update_chunk_size` (see Status). The update still takes about 13 s of
    each 21 to 23 s iteration; nearly all of it is the network's forward and
