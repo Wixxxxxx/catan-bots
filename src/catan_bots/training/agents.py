@@ -75,6 +75,10 @@ class RandomAgent(Agent):
 class PolicyAgent(Agent):
     """Play a trained network.
 
+    A network trained without experiment-only features (`oracle_hands`) can
+    play in an environment that has them: those features sit at the end of
+    the vector, so the observation is cut to the network's input length.
+
     Attributes:
         policy: The network.
         deterministic: Take the most likely action instead of sampling.
@@ -101,10 +105,37 @@ class PolicyAgent(Agent):
         Returns:
             The chosen action index.
         """
-        obs = torch.from_numpy(observation["observation"]).unsqueeze(0)
+        vector = fit_observation(observation["observation"], self.policy)
+        obs = torch.from_numpy(vector).unsqueeze(0)
         mask = torch.from_numpy(observation["action_mask"].astype(bool)).unsqueeze(0)
         action, _, _ = self.policy.act(obs, mask, self.deterministic)
         return int(action.item())
+
+
+def fit_observation(vector: np.ndarray, policy: ActorCritic) -> np.ndarray:
+    """Cut an observation to a network's input length.
+
+    Experiment-only features are appended after the regular encoding, so a
+    network trained without them reads the leading part unchanged.
+
+    Args:
+        vector: The encoded observation.
+        policy: The network that will read it.
+
+    Returns:
+        The first `policy.observation_size` entries of `vector`.
+
+    Raises:
+        ValueError: If `vector` is shorter than the network's input, which
+            means the network expects features this environment lacks.
+    """
+    size = policy.observation_size
+    if len(vector) < size:
+        raise ValueError(
+            f"Observation has {len(vector)} features but the network expects "
+            f"{size}; was it trained with oracle_hands?"
+        )
+    return vector[:size]
 
 
 class BotAgent(Agent):

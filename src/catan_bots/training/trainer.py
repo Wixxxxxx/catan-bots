@@ -4,7 +4,8 @@ A run lives in one directory:
 
     runs/<run_name>-<timestamp>/
     ├── config.json          every setting, reloadable
-    ├── metadata.json        git commit, machine, versions, start time
+    ├── metadata.json        git commit, machine, versions, start time, and
+    │                        the parent run if it was forked
     ├── checkpoints/latest.pt
     ├── league/snapshot_*.pt past policies used as opponents
     ├── metrics.jsonl        one line per iteration
@@ -22,6 +23,7 @@ import logging
 import math
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import time
@@ -133,10 +135,7 @@ class Trainer:
         Raises:
             FileNotFoundError: If the run has no checkpoint yet.
         """
-        config = TrainingConfig.load(run_dir / "config.json")
-        if overrides:
-            config = config.with_overrides(overrides)
-            config.save(run_dir / "config.json")
+        config = apply_overrides(run_dir, overrides or {})
         trainer = cls(config, run_dir)
         trainer._restore(
             torch.load(run_dir / "checkpoints" / CHECKPOINT_NAME, weights_only=False)
@@ -367,7 +366,8 @@ class Trainer:
         self._append_jsonl("metrics.jsonl", record)
         LOGGER.info(
             "iter %d | step %s | %d games, %.0f turns avg | %.0f decisions/s | "
-            "win ratio vs opponents %.2f | trades/game %.1f | entropy %.2f | kl %.4f",
+            "win ratio vs opponents %.2f | trades/game %.1f | entropy %.2f | "
+            "kl %.4f | explained var %.2f",
             self.iteration,
             f"{self.global_step:,}",
             stats.games,
@@ -377,6 +377,7 @@ class Trainer:
             record["trades_per_game"],
             metrics["entropy"],
             metrics["approx_kl"],
+            metrics["explained_variance"],
         )
 
     def _append_jsonl(self, name: str, record: dict[str, Any]) -> None:
@@ -451,6 +452,73 @@ def _drop_records_after(path: Path, iteration: int) -> None:
     kept = [line for line in lines if json.loads(line)["iteration"] <= iteration]
     if len(kept) != len(lines):
         path.write_text("".join(line + "\n" for line in kept))
+
+
+def apply_overrides(run_dir: Path, overrides: dict[str, Any]) -> TrainingConfig:
+    """Change a run's settings and save them back to its `config.json`.
+
+    Args:
+        run_dir: The run's directory.
+        overrides: Settings to change; empty leaves the file untouched.
+
+    Returns:
+        The run's configuration with the overrides applied.
+    """
+    config = TrainingConfig.load(run_dir / "config.json")
+    if overrides:
+        config = config.with_overrides(overrides)
+        config.save(run_dir / "config.json")
+    return config
+
+
+def fork_run(source: Path, destination: Path) -> Path:
+    """Copy a run so it can continue under new settings, leaving it untouched.
+
+    The copy holds the source's checkpoint, league, logs and TensorBoard
+    files, so resuming it continues from the source's last checkpoint. Its
+    league snapshots are found in its own directory, so the two runs never
+    share files afterwards. `metadata.json` records the parent run and the
+    iteration the fork starts from.
+
+    Args:
+        source: The run to copy; it must have a checkpoint.
+        destination: The new run directory; it must not exist yet.
+
+    Returns:
+        `destination`.
+
+    Raises:
+        FileNotFoundError: If `source` has no checkpoint.
+        FileExistsError: If `destination` already exists.
+    """
+    checkpoint = source / "checkpoints" / CHECKPOINT_NAME
+    if not checkpoint.is_file():
+        raise FileNotFoundError(f"No checkpoint to fork from: {checkpoint}")
+    if destination.exists():
+        raise FileExistsError(f"Fork destination already exists: {destination}")
+    shutil.copytree(source, destination)
+    _record_parent(destination, source, checkpoint)
+    return destination
+
+
+def _record_parent(run_dir: Path, parent: Path, checkpoint: Path) -> None:
+    """Note in a forked run's metadata where and when it branched off.
+
+    Args:
+        run_dir: The forked run's directory.
+        parent: The run it was copied from.
+        checkpoint: The parent's checkpoint the fork resumes from.
+    """
+    path = run_dir / "metadata.json"
+    metadata = json.loads(path.read_text()) if path.exists() else {}
+    state = torch.load(checkpoint, map_location="cpu", weights_only=False)
+    metadata["forked_from"] = {
+        "run": str(parent),
+        "iteration": state["iteration"],
+        "global_step": state["global_step"],
+        "forked": datetime.now(UTC).isoformat(),
+    }
+    path.write_text(json.dumps(metadata, indent=2) + "\n")
 
 
 def run_metadata(config: TrainingConfig) -> dict[str, Any]:

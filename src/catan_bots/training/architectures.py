@@ -36,7 +36,9 @@ def build_policy(config: TrainingConfig, env: CatanAECEnv) -> ActorCritic:
             GraphLayout.from_env(env), config.graph_width, config.graph_rounds
         )
     else:
-        policy = MlpActorCritic(env.encoder.size, env.table.size, config.hidden_sizes)
+        policy = MlpActorCritic(
+            env.observation_size, env.table.size, config.hidden_sizes
+        )
     return policy.eval()
 
 

@@ -24,6 +24,7 @@ from catan_bots.envs.actions import (
 )
 from catan_bots.envs.board_graph import BoardGraph
 from catan_bots.envs.encoding import MAX_PLAYERS, ObservationEncoder
+from catan_bots.envs.oracle import OracleHandEncoder
 from catan_bots.envs.random_stream import RandomStream
 from catan_bots.envs.topology import BoardTopology
 from catan_bots.games import GameFactory
@@ -83,7 +84,9 @@ class CatanAECEnv(AECEnv):
     zero for any agent not deciding now. No observation contains another
     seat's hand by type, unplayed development cards by type, hidden VP cards
     or the deck's order. Seats are encoded relative to the observer and
-    padded to four, so one policy serves every seat and player count.
+    padded to four, so one policy serves every seat and player count. The
+    one exception is `oracle_hands`, for experiments only: it appends every
+    opponent's true resource hand (see `catan_bots.envs.oracle`).
 
     **Actions.** `Discrete(n)` over `ActionTable` (587 on the base map with
     two-card offers), always used with the mask. Robbery victims and trade
@@ -122,6 +125,9 @@ class CatanAECEnv(AECEnv):
         turn_limit: Turns after which a game is truncated.
         table: The action index.
         encoder: The observation encoder.
+        observation_size: Length of the `"observation"` vector: the
+            encoder's size, plus the oracle features when `oracle_hands` is
+            set.
         board_graph: Which tiles, nodes and edges touch, in the encoder's
             slot order; used by graph-network policies.
         game: The game in progress, or `None` before the first reset.
@@ -142,6 +148,7 @@ class CatanAECEnv(AECEnv):
         vps_to_win: int = 10,
         turn_limit: int = TURNS_LIMIT,
         render_mode: str | None = None,
+        oracle_hands: bool = False,
     ) -> None:
         """Configure the environment.
 
@@ -156,6 +163,9 @@ class CatanAECEnv(AECEnv):
             vps_to_win: Victory points needed to win.
             turn_limit: Turns after which a game is truncated.
             render_mode: `"ansi"`, `"human"` or `None`.
+            oracle_hands: Append every opponent's true resource hand to the
+                observation. Breaks hidden information; experiments only.
+                Defaults to False.
 
         Raises:
             ValueError: If `num_players` or `render_mode` is unsupported.
@@ -188,11 +198,17 @@ class CatanAECEnv(AECEnv):
         )
         self.table = ActionTable(topology, MAX_PLAYERS, catalog)
         self.encoder = ObservationEncoder(topology)
+        self._oracle = OracleHandEncoder() if oracle_hands else None
+        self.observation_size = self.encoder.size + (
+            self._oracle.size if self._oracle else 0
+        )
         self._builder = ObservationBuilder()
         self._action_space = spaces.Discrete(self.table.size)
         self._observation_space = spaces.Dict(
             {
-                "observation": self.encoder.space(),
+                "observation": spaces.Box(
+                    0.0, 1.0, shape=(self.observation_size,), dtype=np.float32
+                ),
                 "action_mask": spaces.Box(
                     0, 1, shape=(self.table.size,), dtype=np.int8
                 ),
@@ -285,7 +301,8 @@ class CatanAECEnv(AECEnv):
             agent: Agent name.
 
         Returns:
-            The encoded redacted view and the agent's action mask.
+            The encoded redacted view, followed by the opponents' true hands
+            if `oracle_hands` is set, and the agent's action mask.
         """
         color = self._color_of[agent]
         observation = self._builder.build(self.game.state, color, self._trading)
@@ -294,8 +311,12 @@ class CatanAECEnv(AECEnv):
             discard if discard is not None and discard.color is color else None
         )
         deciding = agent == self.agent_selection and not self._is_over()
+        vector = self.encoder.encode(observation, own_discard)
+        if self._oracle is not None:
+            oracle = self._oracle.encode(self.game.state, color)
+            vector = np.concatenate([vector, oracle])
         return {
-            "observation": self.encoder.encode(observation, own_discard),
+            "observation": vector,
             "action_mask": self.table.mask(self._legal_indices if deciding else ()),
         }
 

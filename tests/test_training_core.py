@@ -29,7 +29,7 @@ from catan_bots.training.league import (
     opponent_plan,
 )
 from catan_bots.training.policy import ActorCritic, MlpActorCritic
-from catan_bots.training.ppo import PPOUpdater, resolve_device
+from catan_bots.training.ppo import PPOUpdater, explained_variance, resolve_device
 from catan_bots.training.rollout import (
     RolloutBatch,
     RolloutCollector,
@@ -274,6 +274,91 @@ def test_pure_self_play_setting() -> None:
     assert all(sampler.sample() == SELF_PLAY for _ in range(50))
 
 
+def test_fixed_opponents_fill_every_other_seat() -> None:
+    """With fixed opponents, each game has one learner and only those opponents."""
+    sampler = LineupSampler(
+        4,
+        1.0,
+        0.5,
+        ("random",),
+        ["league.pt"],
+        np.random.default_rng(0),
+        fixed_opponents=("frozen.pt",),
+    )
+    learner_seats = set()
+    for _ in range(200):
+        lineup = sampler.sample()
+        learners = [seat for seat, plan in enumerate(lineup) if plan.is_learner]
+        assert len(learners) == 1
+        learner_seats.add(learners[0])
+        others = {plan for plan in lineup if not plan.is_learner}
+        assert others == {SeatPlan(SNAPSHOT, "frozen.pt")}
+    assert learner_seats == {0, 1, 2, 3}
+
+
+def test_fixed_opponents_may_mix_baselines_and_files() -> None:
+    """Each opponent seat is drawn from the list, baselines by name."""
+    sampler = LineupSampler(
+        4,
+        0.0,
+        0.0,
+        (),
+        [],
+        np.random.default_rng(0),
+        fixed_opponents=("random", "frozen.pt"),
+    )
+    plans = {plan for _ in range(200) for plan in sampler.sample()}
+    assert plans == {
+        SeatPlan(LEARNER),
+        SeatPlan(BASELINE, "random"),
+        SeatPlan(SNAPSHOT, "frozen.pt"),
+    }
+
+
+def test_anchor_takes_one_seat_and_keeps_self_play() -> None:
+    """With anchor_fraction 1, pure self-play games seat exactly one anchor."""
+    sampler = LineupSampler(
+        4,
+        1.0,
+        0.0,
+        (),
+        [],
+        np.random.default_rng(0),
+        anchor_opponents=("mlp.pt",),
+        anchor_fraction=1.0,
+    )
+    for _ in range(100):
+        lineup = sampler.sample()
+        assert lineup.count(SeatPlan(SNAPSHOT, "mlp.pt")) == 1
+        assert sum(plan.is_learner for plan in lineup) == 3
+
+
+def test_anchor_fraction_sets_how_often_the_anchor_plays() -> None:
+    """About anchor_fraction of games include the anchor, never the last learner."""
+    sampler = LineupSampler(
+        4,
+        0.5,
+        0.5,
+        ("random",),
+        ["league.pt"],
+        np.random.default_rng(0),
+        anchor_opponents=("mlp.pt",),
+        anchor_fraction=0.5,
+    )
+    games = [sampler.sample() for _ in range(2000)]
+    with_anchor = sum(SeatPlan(SNAPSHOT, "mlp.pt") in lineup for lineup in games)
+    # Half the lineups are pure self-play; the rest keep 3, 2 or 1 learners
+    # equally often, and those with 1 are skipped: 0.5 * (0.5 + 0.5 * 2/3).
+    assert 760 < with_anchor < 910
+    assert all(any(plan.is_learner for plan in lineup) for lineup in games)
+
+
+def test_anchor_fraction_needs_anchors() -> None:
+    """A positive anchor_fraction without anchor opponents is rejected."""
+    with pytest.raises(ValueError, match="anchor_opponents"):
+        TrainingConfig(anchor_fraction=0.5)
+
+
 def test_baselines_fill_seats_until_snapshots_exist() -> None:
     """With no snapshots yet, replaced seats are baselines."""
     sampler = LineupSampler(4, 0.0, 0.0, ("random",), [], np.random.default_rng(0))
@@ -436,6 +521,53 @@ def test_non_finite_minibatches_are_skipped(
         torch.testing.assert_close(old, new)
 
 
+def test_chunked_update_matches_the_whole_minibatch(
+    env: CatanAECEnv, policy: ActorCritic
+) -> None:
+    """Splitting minibatches into chunks changes memory use, not the update."""
+    sampler = LineupSampler(4, 1.0, 0.0, (), [], np.random.default_rng(0))
+    batch, _ = collector(env, policy).collect(300, sampler, np.random.default_rng(1))
+    settings = {"num_workers": 1, "minibatch_size": 150, "steps_per_iteration": 300}
+    initial = policy.snapshot()
+    whole = policy_from_snapshot(initial)
+    whole_metrics = PPOUpdater(whole, TrainingConfig(**settings)).update(
+        batch, np.random.default_rng(2)
+    )
+    chunked = policy_from_snapshot(initial)
+    chunked_metrics = PPOUpdater(
+        chunked, TrainingConfig(**settings, update_chunk_size=40)
+    ).update(batch, np.random.default_rng(2))
+    for a, b in zip(whole.state_dict().values(), chunked.state_dict().values()):
+        torch.testing.assert_close(a, b, atol=1e-5, rtol=1e-4)
+    for name in ("policy_loss", "value_loss", "entropy", "approx_kl"):
+        assert chunked_metrics[name] == pytest.approx(whole_metrics[name], rel=1e-4)
+
+
+def test_chunks_all_have_the_same_shape() -> None:
+    """Every chunk is padded to the chunk size, and the real counts add up."""
+    updater = PPOUpdater(
+        MlpActorCritic(4, 3, (8,)),
+        TrainingConfig(
+            num_workers=1,
+            steps_per_iteration=300,
+            minibatch_size=150,
+            update_chunk_size=40,
+        ),
+    )
+    indices = np.arange(153)
+    chunks = updater._chunks(indices)
+    assert {len(piece) for piece, _ in chunks} == {40}
+    assert sum(real for _, real in chunks) == 153
+    real_indices = np.concatenate([piece[:real] for piece, real in chunks])
+    assert real_indices.tolist() == indices.tolist()
+
+
+def test_chunk_size_cannot_be_negative() -> None:
+    """A negative chunk size is rejected."""
+    with pytest.raises(ValueError, match="update_chunk_size"):
+        TrainingConfig(update_chunk_size=-1)
+
+
 def test_update_device_resolves_or_fails_clearly() -> None:
     """The CPU always resolves, "auto" finds something, unknown names fail."""
     assert resolve_device("cpu") == torch.device("cpu")
@@ -492,3 +624,31 @@ def test_evaluation_result_reports_against_chance() -> None:
     assert strong.beats_chance and not weak.beats_chance
     assert "vs greedy_trader: 0.500" in strong.summary()
     assert strong.to_dict()["ci_low"] > 0.25
+
+
+def test_explained_variance_known_values() -> None:
+    """Perfect, mean-only and worse-than-mean predictions score 1, 0 and below 0."""
+    returns = np.array([1.0, 2.0, 3.0, 4.0], dtype=np.float32)
+    assert explained_variance(returns, returns) == pytest.approx(1.0)
+    mean_only = np.full_like(returns, returns.mean())
+    assert explained_variance(mean_only, returns) == pytest.approx(0.0)
+    assert explained_variance(returns[::-1].copy(), returns) < 0.0
+
+
+def test_explained_variance_of_constant_returns_is_nan() -> None:
+    """With nothing to explain, the measure is undefined rather than a guess."""
+    returns = np.ones(4, dtype=np.float32)
+    assert np.isnan(explained_variance(np.zeros(4, dtype=np.float32), returns))
+
+
+def test_ppo_update_reports_explained_variance(
+    env: CatanAECEnv, policy: ActorCritic
+) -> None:
+    """The update's metrics carry the critic's explained variance."""
+    sampler = LineupSampler(4, 1.0, 0.0, (), [], np.random.default_rng(0))
+    batch, _ = collector(env, policy).collect(300, sampler, np.random.default_rng(1))
+    config = TrainingConfig(num_workers=1, minibatch_size=128, steps_per_iteration=300)
+    metrics = PPOUpdater(policy, config).update(batch, np.random.default_rng(2))
+    assert metrics["explained_variance"] == pytest.approx(
+        explained_variance(batch.values, batch.returns)
+    )
