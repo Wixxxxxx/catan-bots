@@ -23,7 +23,9 @@
       items.forEach((t, i) => {
         const b = h("button", `play${state.insight === t.view ? " active" : ""}`);
         b.type = "button";
-        b.append(h("span", "num", `INSIGHT ${String(i + 1).padStart(2, "0")}`), h("strong", "", t.headline), h("span", "", t.detail));
+        b.title = t.detail;
+        b.setAttribute("aria-label", `Insight ${i + 1}: ${t.headline}. ${t.detail}`);
+        b.append(h("span", "num", String(i + 1).padStart(2, "0")), h("strong", "", t.headline));
         b.addEventListener("click", () => {
           state.insight = state.insight === t.view ? null : t.view;
           state.selection = null;
@@ -229,6 +231,35 @@
   // ---------- views ----------
 
   const VIEWS = {
+    whatif(box, d) {
+      const { section, pct, stats, h } = L();
+      const w = d.whatif;
+      const s1 = section(box, `${w.positions} key moments · ${w.playouts} playouts per move`);
+      stats(s1, [
+        { label: "Move played was the best", value: pct(w.actual_best), note: "of the moves compared" },
+        { label: "A clearly better move existed", value: pct(w.clearly_better), note: "beyond three standard errors" },
+        { label: "Gain left, when clear", value: `+${(100 * w.gain_when_clear).toFixed(1)}`, unit: "pts", note: "win probability" },
+        { label: "Bot's favourite was best", value: pct(w.favourite_best), note: "its most likely move" },
+      ]);
+      note(s1, "Each candidate (the bot's most likely moves and the move played) was played out to the end from the identical position, with the bot in every seat and the same dice across moves.");
+      const s2 = section(box, "Where it goes wrong, by kind of moment");
+      diverge(s2, w.by_reason.map((r) => ({ label: r.group ?? r.reason, value: r.clearly_better, n: r.n })), { format: (v) => pct(v), name: "of moments with a clearly better move" });
+      const s3 = section(box, "By the move played");
+      diverge(s3, w.by_kind.filter((r) => r.n >= 3).map((r) => ({ label: (r.actual_kind ?? "").replaceAll("_", " ").toLowerCase(), value: r.gain, n: r.n })), { format: (v) => `+${(100 * v).toFixed(1)}`, name: "mean gain left (pts)" });
+      const s4 = section(box, "Biggest missed chances · click to replay");
+      const list = h("ol", "path");
+      for (const m of w.missed) {
+        const li = h("li");
+        const b = h("button");
+        b.type = "button";
+        b.append(h("span", "t", `#${m.game} T${m.turn}`), h("span", "d", `${m.actual} → ${m.best}`), h("span", "chg up", `+${(100 * m.gain).toFixed(1)}`));
+        b.addEventListener("click", () => window.LabReplay.jumpTo(m.game, m.seq));
+        li.appendChild(b);
+        list.appendChild(li);
+      }
+      s4.appendChild(list);
+      note(s4, "Gains are paired differences in win probability; each at least three standard errors: chance alone would flag fewer than 1 in 100 moments.");
+    },
     decisive(box, d) {
       const { section, pct, miniBars } = L();
       const tp = d.turning_points;

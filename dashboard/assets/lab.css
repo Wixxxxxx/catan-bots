@@ -149,8 +149,7 @@ button {
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr) 380px;
   gap: 16px;
-  padding: 16px 20px 20px;
-  min-height: calc(100vh - 56px);
+  padding: 12px 20px 20px;
 }
 
 @media (max-width: 1180px) {
@@ -456,18 +455,35 @@ body[data-mode="replay"] #map {
 
 /* ---------- playbook ---------- */
 
-.playbook {
-  padding: 14px 16px;
+.insight-strip {
+  position: relative;
+  z-index: 1;
+  padding: 12px 20px 0;
 }
 
-.playbook .cards {
+.insight-strip > .hud {
+  margin-bottom: 8px;
+}
+
+.insight-strip .cards {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(230px, 1fr);
-  gap: 10px;
-  overflow-x: auto;
-  padding-bottom: 4px;
-  scrollbar-width: thin;
+  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+  gap: 6px;
+}
+
+.insight-strip .play {
+  padding: 8px 9px;
+  gap: 3px;
+  background: linear-gradient(180deg, rgba(26, 34, 48, 0.55), rgba(17, 23, 34, 0.55));
+}
+
+.insight-strip .play strong {
+  font-size: 11.5px;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .play {
@@ -992,4 +1008,93 @@ ol.path .t {
 .play.active {
   border-color: rgba(246, 96, 47, 0.7);
   background: rgba(246, 96, 47, 0.07);
+}
+
+/* ---------- what if ---------- */
+
+.wi {
+  display: grid;
+  grid-template-columns: 1fr 84px 40px 52px;
+  grid-template-rows: auto auto;
+  gap: 2px 8px;
+  align-items: center;
+  padding: 7px 8px;
+  margin-bottom: 4px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  font-size: 12px;
+  outline: none;
+}
+
+.wi:hover,
+.wi:focus-visible {
+  border-color: var(--cool);
+  background: rgba(91, 140, 255, 0.06);
+}
+
+.wi.best {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.wi.played .wi-label::after {
+  content: "  ● played";
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-2);
+}
+
+.wi-label {
+  grid-column: 1 / 5;
+  color: var(--text-1);
+}
+
+.wi-bar {
+  grid-column: 1 / 2;
+  position: relative;
+  height: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 1px;
+}
+
+.wi-bar i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--accent);
+  border-radius: 1px;
+}
+
+.wi.played .wi-bar i {
+  background: var(--muted);
+}
+
+.wi-bar b {
+  position: absolute;
+  top: 3px;
+  height: 2px;
+  background: rgba(232, 237, 245, 0.7);
+}
+
+.wi-val {
+  grid-column: 3;
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.wi .chg {
+  grid-column: 4;
+}
+
+.wi-prior {
+  grid-column: 2;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-3);
+  text-align: right;
+}
+
+ol.path button.current {
+  border-color: var(--accent);
 }

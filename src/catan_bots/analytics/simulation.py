@@ -291,13 +291,27 @@ def _play_chunk(chunk: Chunk) -> tuple[Chunk, list[GameRecord]]:
     records = []
     for game in range(chunk.first_game, chunk.first_game + chunk.games):
         seed = config.seed + game
-        torch.manual_seed(seed)
-        np.random.seed(seed % (1 << 32))
         specs = np.roll(state.specs, game % len(state.specs))
         agents = {
             agent: state.factory.build(opponent_plan(str(spec)), config.deterministic)
             for agent, spec in zip(env.possible_agents, specs)
         }
         labels = dict(zip(env.possible_agents, (str(s) for s in specs)))
+        seed_game(seed)
         records.append(state.recorder.play(agents, labels, seed, game))
     return chunk, records
+
+
+def seed_game(seed: int) -> None:
+    """Seed the random number generators a game's sampled moves draw from.
+
+    Called after the players are built: loading a policy builds a network,
+    which draws random initial weights, so seeding first would make a
+    worker's first game differ from a replay of it. Dice and the board come
+    from the environment's own seeded reset.
+
+    Args:
+        seed: The game's seed.
+    """
+    torch.manual_seed(seed)
+    np.random.seed(seed % (1 << 32))

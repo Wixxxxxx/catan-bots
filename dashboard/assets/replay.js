@@ -42,7 +42,20 @@
 
   // ---------- state ----------
 
+  let preview = null;
+  const whatifAt = (seq) => replay()?.whatif?.find((p) => p.seq === seq) ?? null;
+
   const R = {
+    jumpTo(game, seq) {
+      const { state } = L();
+      const index = state.data.samples.games.findIndex((g) => g.game === game);
+      if (index < 0) return;
+      state.game = index;
+      state.insight = null;
+      state.focusSeat = undefined;
+      if (state.mode !== "replay") L().setMode("replay");
+      go(seq);
+    },
     available() {
       return Boolean(replay());
     },
@@ -135,6 +148,22 @@
     for (const [node, seat] of Object.entries(settlements)) building(layer, nodes[node], seat, false);
     for (const [node, seat] of Object.entries(cities)) building(layer, nodes[node], seat, true);
     highlight(layer, nodes, tileCentre);
+    if (preview) previewMarks(layer, nodes, tileCentre, preview);
+  }
+
+  function previewMarks(layer, nodes, tileCentre, c) {
+    const { svg, hexPoints, css } = L();
+    const cool = css("--cool");
+    if (c.node >= 0 && nodes[c.node]) {
+      const [x, y] = nodes[c.node];
+      svg("circle", { cx: x, cy: y, r: 13, fill: "rgba(91,140,255,0.18)", stroke: cool, "stroke-width": 2.4 }, layer);
+    } else if (c.edge) {
+      const [a, b] = c.edge.split("-").map(Number);
+      svg("line", { x1: nodes[a][0], y1: nodes[a][1], x2: nodes[b][0], y2: nodes[b][1], stroke: cool, "stroke-width": 5, "stroke-linecap": "round", opacity: 0.85 }, layer);
+    } else if (c.tile) {
+      const [cx, cy] = tileCentre(c.tile);
+      svg("polygon", { points: hexPoints(cx, cy, 34), fill: "rgba(91,140,255,0.15)", stroke: cool, "stroke-width": 2.4 }, layer);
+    }
   }
 
   function building(layer, [x, y], seat, city) {
@@ -271,9 +300,71 @@
     }
     odds.appendChild(h("p", "explain", "The network's own estimate from each seat's view, calibrated on 10,000 games. Δ is this event's change in points. ★ marks the eventual winner; click a player for their critical path."));
 
+    const position = whatifAt(e.seq);
+    if (position) whatifSection(box, position);
+    keyMoments(box, r);
     criticalPath(box, state.focusSeat ?? e.seat, e);
     winnerPath(box, r, e);
     swings(box, r);
+  }
+
+  function whatifSection(box, position) {
+    const { section, h, pct } = L();
+    const sec = section(box, `What if · ${name(position.seat)} · ${position.candidates[0].n} playouts per move`);
+    const actual = position.candidates.find((c) => c.actual);
+    const verdict = position.actual_best
+      ? "The move played was the best of these."
+      : position.clearly_better
+        ? `A clearly better move existed: ${position.candidates[0].label} (+${(100 * position.gain).toFixed(1)} pts).`
+        : "Other moves scored higher, but within the playouts' margin of error.";
+    sec.appendChild(h("p", "explain", `From this exact position, each move was played out to the end with the bot in every seat and the same dice for every move. ${verdict}`));
+    const top = Math.max(...position.candidates.map((c) => c.high), 0.01);
+    for (const c of position.candidates) {
+      const row = h("div", `wi${c.actual ? " played" : ""}${c === position.candidates[0] ? " best" : ""}`);
+      row.tabIndex = 0;
+      const label = h("span", "wi-label", c.label);
+      const bar = h("span", "wi-bar");
+      const fill = h("i");
+      fill.style.width = `${(100 * c.win) / top}%`;
+      const whisker = h("b");
+      whisker.style.left = `${(100 * c.low) / top}%`;
+      whisker.style.width = `${(100 * (c.high - c.low)) / top}%`;
+      bar.append(fill, whisker);
+      const diff = c.actual ? "played" : `${signed(c.diff)} ${Math.abs(c.diff) > 3 * c.diff_se ? "" : "~"}`;
+      row.append(label, bar, h("span", "wi-val", pct(c.win)), h("span", `chg ${c.actual ? "" : c.diff > 3 * c.diff_se ? "up" : c.diff < -3 * c.diff_se ? "down" : ""}`, diff), h("span", "wi-prior", `bot ${pct(c.prior)}`));
+      const show = () => {
+        preview = c;
+        L().drawMap();
+      };
+      const hide = () => {
+        preview = null;
+        L().drawMap();
+      };
+      row.addEventListener("pointerenter", show);
+      row.addEventListener("pointerleave", hide);
+      row.addEventListener("focus", show);
+      row.addEventListener("blur", hide);
+      sec.appendChild(row);
+    }
+    sec.appendChild(h("p", "explain", `Win rate after each move with its 95% interval; Δ is the paired difference from the move played (~ marks a difference within three standard errors, which can be chance). "bot" is how often the policy picks that move. Hover a move to see it on the board. Played: ${actual.label}.`));
+  }
+
+  function keyMoments(box, r) {
+    const { section, h } = L();
+    if (!r.whatif?.length) return;
+    const sec = section(box, "Key moments analysed in this game");
+    const list = h("ol", "path");
+    for (const p of r.whatif) {
+      const li = h("li");
+      const b = h("button", p.seq === L().state.index ? "current" : "");
+      b.type = "button";
+      const verdict = p.actual_best ? "best move" : p.clearly_better ? `missed +${(100 * p.gain).toFixed(1)}` : "close call";
+      b.append(h("span", "t", `T${p.turn}`), h("span", "d", `${p.reason} · ${name(p.seat)}`), h("span", `chg ${p.clearly_better ? "down" : "up"}`, verdict));
+      b.addEventListener("click", () => go(p.seq));
+      li.appendChild(b);
+      list.appendChild(li);
+    }
+    sec.appendChild(list);
   }
 
   function criticalPath(box, seat, e) {
@@ -411,6 +502,17 @@
         go(seq);
       });
       L().keyActivate(g, () => go(seq));
+    }
+    for (const p of r.whatif ?? []) {
+      const g = svg("g", { class: "swing", tabindex: 0, role: "button", "aria-label": `What-if at turn ${p.turn}` }, s);
+      const px = x(p.seq), py = height - bottom + 1;
+      svg("rect", { x: px - 6, y: py - 12, width: 12, height: 14, fill: "transparent" }, g);
+      svg("path", { d: `M${px},${py - 9} L${px + 4.5},${py} L${px - 4.5},${py} Z`, fill: p.clearly_better ? css("--cool") : css("--accent"), stroke: "#05070b", "stroke-width": 1 }, g);
+      g.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        go(p.seq);
+      });
+      L().keyActivate(g, () => go(p.seq));
     }
     const cx = x(state.index);
     svg("line", { x1: cx, x2: cx, y1: top, y2: height - bottom, stroke: "#e8edf5", "stroke-width": 1.2 }, s);

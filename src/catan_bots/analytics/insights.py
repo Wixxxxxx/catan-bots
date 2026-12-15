@@ -23,6 +23,7 @@ from catan_bots.analytics.board_insights import MapInsightBuilder
 from catan_bots.analytics.dynamics import DynamicsBuilder, dynamics_takeaways
 from catan_bots.analytics.recorder import DEV_CARDS, DICE_SUMS, RESOURCES
 from catan_bots.analytics.simulation import load_table
+from catan_bots.analytics.whatif import summarize as summarize_whatif
 from catan_bots.envs import CatanAECEnv
 from catan_bots.training.evaluator import wilson_interval
 
@@ -151,6 +152,7 @@ class InsightBuilder:
         events: Timeline events (see `timeline`); empty without an
             evaluator.
         snapshots: Timeline snapshots; empty without an evaluator.
+        whatif: What-if playout results (see `whatif`); empty without.
     """
 
     def __init__(
@@ -162,6 +164,7 @@ class InsightBuilder:
         robber_moves: pl.DataFrame | None = None,
         events: pl.DataFrame | None = None,
         snapshots: pl.DataFrame | None = None,
+        whatif: pl.DataFrame | None = None,
     ) -> None:
         """Hold the tables and add derived player columns.
 
@@ -173,6 +176,7 @@ class InsightBuilder:
             robber_moves: The `robber_moves` table, if recorded.
             events: The timeline `events` table, if recorded.
             snapshots: The timeline `snapshots` table, if recorded.
+            whatif: The what-if results table, if played.
         """
         self.games = games
         self.trades = trades
@@ -180,14 +184,18 @@ class InsightBuilder:
         self.robber_moves = robber_moves if robber_moves is not None else pl.DataFrame()
         self.events = events if events is not None else pl.DataFrame()
         self.snapshots = snapshots if snapshots is not None else pl.DataFrame()
+        self.whatif = whatif if whatif is not None else pl.DataFrame()
         self.players = self._derive(players, games, trades)
 
     @classmethod
-    def from_directory(cls, directory: Path) -> "InsightBuilder":
-        """Load a simulation's tables.
+    def from_directory(
+        cls, directory: Path, whatif: Path | None = None
+    ) -> "InsightBuilder":
+        """Load a simulation's tables, and what-if results if given.
 
         Args:
             directory: The simulation's output directory.
+            whatif: Directory holding `whatif.parquet`, or `None`.
 
         Returns:
             The builder.
@@ -200,6 +208,7 @@ class InsightBuilder:
             robber_moves=load_table(directory, "robber_moves"),
             events=load_table(directory, "events"),
             snapshots=load_table(directory, "snapshots"),
+            whatif=pl.read_parquet(whatif / "whatif.parquet") if whatif else None,
         )
 
     def build(self, title: str) -> dict[str, Any]:
@@ -225,9 +234,12 @@ class InsightBuilder:
             ).build(),
         }
         if self.events.height and self.snapshots.height:
-            dynamics = DynamicsBuilder(
-                self.games, self.players, self.events, self.snapshots
-            ).build(self.sample_game_ids())
+            dynamics = self.dynamics().build(self.sample_game_ids())
+            if self.whatif.height:
+                by_game, summary = summarize_whatif(self.whatif)
+                for replay in dynamics["replays"]:
+                    replay["whatif"] = by_game.get(replay["game"], [])
+                dynamics["whatif"] = summary
             sections["dynamics"] = dynamics
             sections["insights"] = dynamics_takeaways(dynamics)
         return {
@@ -235,6 +247,14 @@ class InsightBuilder:
             "takeaways": takeaways(sections),
             **sections,
         }
+
+    def dynamics(self) -> DynamicsBuilder:
+        """Calibrate and annotate the timeline tables.
+
+        Returns:
+            The dynamics builder for this simulation.
+        """
+        return DynamicsBuilder(self.games, self.players, self.events, self.snapshots)
 
     def sample_game_ids(self) -> list[int]:
         """The decided games drawn as sample boards and replays.
