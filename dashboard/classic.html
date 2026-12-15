@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Catan Strategy Almanac</title>
+    <meta
+      name="description"
+      content="What a self-taught Catan bot does when it wins, across thousands of simulated games."
+    />
+    <link rel="stylesheet" href="assets/style.css" />
+  </head>
+  <body>
+    <header class="masthead">
+      <div class="masthead-inner">
+        <div class="brand">
+          <svg width="44" height="50" viewBox="0 0 44 50" aria-hidden="true">
+            <polygon points="22,1 43,13 43,37 22,49 1,37 1,13" fill="#7a5230" />
+            <polygon points="22,8 37,17 37,33 22,42 7,33 7,17" fill="#e0a92b" />
+            <circle cx="22" cy="25" r="7" fill="#fffdf7" />
+          </svg>
+          <div>
+            <h1>Catan Strategy Almanac</h1>
+            <p id="intro">What a self-taught bot does when it wins.</p>
+          </div>
+        </div>
+        <label class="dataset-picker">
+          Model
+          <select id="dataset"></select>
+        </label>
+      </div>
+    </header>
+
+    <nav class="section-nav" aria-label="Sections">
+      <ul>
+        <li><a href="#summary">Summary</a></li>
+        <li><a href="#openings">Openings</a></li>
+        <li><a href="#board">Board</a></li>
+        <li><a href="#resources">Resources</a></li>
+        <li><a href="#trades">Trades</a></li>
+        <li><a href="#timeline">Build order</a></li>
+        <li><a href="#overview">Games</a></li>
+        <li><a href="#dice">Dice</a></li>
+        <li><a href="#samples">Sample boards</a></li>
+      </ul>
+    </nav>
+
+    <main id="content">
+      <section id="summary">
+        <h2>Summary</h2>
+        <div class="tiles" id="tiles"></div>
+        <h3 style="margin: 24px 0 10px">What winners did</h3>
+        <div class="takeaways" id="takeaways"></div>
+        <p class="caveat">
+          Every seat is played by the same trained policy, so these are
+          patterns among its winners, not proof of what causes a win: a
+          strong opening also tends to bring the production and the cities
+          that follow it. Win rates show 95% intervals; with four players an
+          even split is 25%.
+        </p>
+      </section>
+
+      <section id="openings">
+        <h2>Openings</h2>
+        <p class="lede">
+          Where the two starting settlements go. "Pips" counts the dots
+          under the dice numbers a settlement touches: 5 for a 6 or 8, 1
+          for a 2 or 12. More pips means more cards per roll.
+        </p>
+        <div class="grid" id="openings-grid"></div>
+      </section>
+
+      <section id="board">
+        <h2>Reading the board</h2>
+        <p class="lede">
+          Every board shuffles resources and numbers. The scarce resource is
+          the one with the fewest pips on the whole board.
+        </p>
+        <div class="grid wide" id="board-grid"></div>
+      </section>
+
+      <section id="resources">
+        <h2>Resources</h2>
+        <p class="lede">Cards per player per game, by where they came from and where they went.</p>
+        <div class="grid" id="resources-grid"></div>
+      </section>
+
+      <section id="trades">
+        <h2>Trades</h2>
+        <p class="lede">
+          Player-to-player trades: the player whose turn it is offers up to
+          two cards for up to two, and each other player accepts or refuses.
+        </p>
+        <div class="tiles" id="trade-tiles"></div>
+        <div class="grid" id="trades-grid" style="margin-top: 16px"></div>
+      </section>
+
+      <section id="timeline">
+        <h2>Build order</h2>
+        <p class="lede">When players first build each thing after the opening, and the development cards they use.</p>
+        <div class="grid" id="timeline-grid"></div>
+      </section>
+
+      <section id="overview">
+        <h2>Games</h2>
+        <p class="lede">How long games last, the value of moving first, and where winners' points come from.</p>
+        <div class="grid" id="overview-grid"></div>
+      </section>
+
+      <section id="dice">
+        <h2>Dice</h2>
+        <p class="lede">A check that the simulated dice are fair: observed share of each total against the odds of two dice.</p>
+        <div class="grid wide" id="dice-grid"></div>
+      </section>
+
+      <section id="samples">
+        <h2>Sample boards</h2>
+        <p class="lede">Real games from the simulation: the board, where each player opened, and who won.</p>
+        <div class="card" id="board-card"></div>
+      </section>
+    </main>
+
+    <footer id="footer"></footer>
+    <div class="tooltip" id="tooltip" role="status" aria-live="polite"></div>
+
+    <script src="assets/charts.js"></script>
+    <script src="assets/board.js"></script>
+    <script src="assets/app.js"></script>
+  </body>
+</html>

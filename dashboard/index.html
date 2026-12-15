@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Catan Lab · Strategy intelligence</title>
+    <meta name="description" content="An interactive Catan board that explains how a self-taught bot wins." />
+    <link rel="stylesheet" href="assets/lab.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="mark">
+        <svg width="22" height="25" viewBox="0 0 22 25" aria-hidden="true">
+          <polygon points="11,1 21,6.75 21,18.25 11,24 1,18.25 1,6.75" fill="none" stroke="#f6602f" stroke-width="1.6" />
+          <polygon points="11,7 16,9.9 16,15.1 11,18 6,15.1 6,9.9" fill="#f6602f" />
+        </svg>
+        <span>CATAN<b>//</b>LAB</span>
+      </div>
+      <nav class="modes" aria-label="Mode">
+        <button type="button" data-mode="replay">Replay</button>
+        <button type="button" data-mode="explore">Board explorer</button>
+      </nav>
+      <span class="meta" id="meta">Loading…</span>
+      <span class="spacer"></span>
+      <label class="picker"><span class="hud">Model</span><select id="dataset"></select></label>
+      <a href="classic.html">Full report</a>
+    </header>
+
+    <main class="lab">
+      <aside class="rail panel" aria-label="Map controls">
+        <div class="panel-section">
+          <div class="hud">Board</div>
+          <div class="navigator">
+            <button type="button" id="prev" aria-label="Previous board">←</button>
+            <div class="where" id="where"></div>
+            <button type="button" id="next" aria-label="Next board">→</button>
+          </div>
+        </div>
+        <div class="panel-section">
+          <div class="hud">Overlay</div>
+          <div class="segmented" id="overlays"></div>
+          <div class="scale" id="scale"></div>
+        </div>
+        <div class="panel-section">
+          <div class="hud">Resources</div>
+          <div class="chips" id="resources"></div>
+        </div>
+        <div class="panel-section">
+          <div class="hud">Across all games</div>
+          <div class="mini-stats" id="totals"></div>
+        </div>
+      </aside>
+
+      <section class="stage">
+        <div class="map-frame panel">
+          <div class="hud corner" id="map-label"></div>
+          <div class="hud corner-right" id="map-overlay-label"></div>
+          <svg id="map" role="group" aria-label="Catan board"></svg>
+          <div class="hint">Click a tile, number, intersection or port · Esc to clear · ← → step through the game</div>
+        </div>
+        <div class="panel timeline" id="timeline" hidden>
+          <div class="timeline-head">
+            <div class="hud">Win probability · after every event</div>
+            <div class="legend" id="timeline-legend"></div>
+            <span class="spacer"></span>
+            <span class="where-event" id="where-event"></span>
+            <button type="button" id="play" class="clear">▶ Play</button>
+          </div>
+          <div id="timeline-chart"></div>
+        </div>
+        <div class="playbook panel">
+          <div class="hud" style="margin-bottom: 10px">Insights · how games are won · click for the evidence</div>
+          <div class="cards" id="playbook"></div>
+        </div>
+      </section>
+
+      <aside class="inspector panel" id="inspector" aria-live="polite" aria-label="Inspector"></aside>
+    </main>
+
+    <div class="tooltip" id="tooltip" role="status"></div>
+    <script src="assets/lab.js"></script>
+    <script src="assets/replay.js"></script>
+    <script src="assets/insights.js"></script>
+  </body>
+</html>

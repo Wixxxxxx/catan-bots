@@ -7,10 +7,15 @@ from pathlib import Path
 import pytest
 import torch
 
-from catan_bots.training.__main__ import load_weights, parse_overrides, run_config_for
+from catan_bots.training.__main__ import (
+    load_weights,
+    main,
+    parse_overrides,
+    run_config_for,
+)
 from catan_bots.training.config import TrainingConfig
 from catan_bots.training.graph_policy import GraphActorCritic
-from catan_bots.training.trainer import Trainer
+from catan_bots.training.trainer import Trainer, fork_run
 
 
 def tiny_config(output_dir: Path, **overrides: object) -> TrainingConfig:
@@ -249,3 +254,123 @@ def test_checkpoints_and_snapshots_both_load(finished_run: Path) -> None:
     for path in (finished_run / "checkpoints" / "latest.pt", snapshot):
         assert set(load_weights(path)) >= {"weights", "hidden_sizes"}
         assert run_config_for(path).hidden_sizes == (32,)
+
+
+def test_fork_copies_a_run_and_records_its_parent(
+    finished_run: Path, tmp_path: Path
+) -> None:
+    """A fork resumes from the parent's checkpoint and names its parent."""
+    fork = fork_run(finished_run, tmp_path / "fork")
+    state = torch.load(finished_run / "checkpoints" / "latest.pt", weights_only=False)
+    metadata = json.loads((fork / "metadata.json").read_text())
+    assert metadata["forked_from"]["run"] == str(finished_run)
+    assert metadata["forked_from"]["iteration"] == state["iteration"]
+    assert Trainer.resume(fork).iteration == state["iteration"]
+
+
+def test_training_a_fork_leaves_the_parent_untouched(
+    finished_run: Path, tmp_path: Path
+) -> None:
+    """The fork writes its logs and snapshots only into its own directory."""
+    parent = tmp_path / "parent"
+    shutil.copytree(finished_run, parent)
+    before = {
+        path.relative_to(parent): path.read_bytes()
+        for path in parent.rglob("*")
+        if path.is_file()
+    }
+    fork = fork_run(parent, tmp_path / "fork")
+    step = read_jsonl(fork / "metrics.jsonl")[-1]["step"]
+    Trainer.resume(fork, {"total_steps": step + 300}).train()
+    after = {
+        path.relative_to(parent): path.read_bytes()
+        for path in parent.rglob("*")
+        if path.is_file()
+    }
+    assert after == before
+    assert len(read_jsonl(fork / "metrics.jsonl")) > len(
+        read_jsonl(parent / "metrics.jsonl")
+    )
+
+
+def test_fork_refuses_an_existing_destination(
+    finished_run: Path, tmp_path: Path
+) -> None:
+    """Forking never overwrites a run."""
+    (tmp_path / "taken").mkdir()
+    with pytest.raises(FileExistsError):
+        fork_run(finished_run, tmp_path / "taken")
+
+
+def test_fork_command_applies_settings(finished_run: Path, tmp_path: Path) -> None:
+    """`fork --set` saves the new settings into the copy's config only."""
+    parent = tmp_path / "parent"
+    shutil.copytree(finished_run, parent)
+    assert main(["fork", str(parent), "faster", "--set", "learning_rate=0.001"]) == 0
+    assert (
+        TrainingConfig.load(tmp_path / "faster" / "config.json").learning_rate == 0.001
+    )
+    original = TrainingConfig.load(parent / "config.json").learning_rate
+    assert original == TrainingConfig.load(finished_run / "config.json").learning_rate
+
+
+def test_fork_command_checks_settings_before_copying(
+    finished_run: Path, tmp_path: Path
+) -> None:
+    """An invalid setting fails the fork without leaving a copy behind."""
+    parent = tmp_path / "parent"
+    shutil.copytree(finished_run, parent)
+    with pytest.raises((TypeError, ValueError)):
+        main(["fork", str(parent), "bad", "--set", "final_learning_rate_fraction=x"])
+    assert not (tmp_path / "bad").exists()
+
+
+def test_oracle_fork_starts_from_the_parent_and_trains(
+    finished_run: Path, tmp_path: Path
+) -> None:
+    """Forking with oracle_hands widens the checkpoint and the fork trains,
+    with the parent's narrower league snapshots still playing as opponents."""
+    parent = tmp_path / "parent"
+    shutil.copytree(finished_run, parent)
+    assert main(["fork", str(parent), "oracle", "--set", "oracle_hands=true"]) == 0
+    fork = tmp_path / "oracle"
+    parent_state = torch.load(parent / "checkpoints" / "latest.pt", weights_only=False)
+    fork_state = torch.load(fork / "checkpoints" / "latest.pt", weights_only=False)
+    old_size = parent_state["policy"]["observation_size"]
+    assert fork_state["policy"]["observation_size"] > old_size
+    first = fork_state["policy"]["weights"]["torso.0.weight"]
+    torch.testing.assert_close(
+        first[:, :old_size], parent_state["policy"]["weights"]["torso.0.weight"]
+    )
+    assert not first[:, old_size:].any()
+    step = read_jsonl(fork / "metrics.jsonl")[-1]["step"]
+    Trainer.resume(fork, {"total_steps": step + 300}).train()
+    assert read_jsonl(fork / "metrics.jsonl")[-1]["step"] > step
+
+
+def test_exploiter_trains_against_three_frozen_copies(
+    finished_run: Path, tmp_path: Path
+) -> None:
+    """A fork with fixed opponents plays only them, one learner per game."""
+    frozen = tmp_path / "frozen.pt"
+    shutil.copy(finished_run / "checkpoints" / "latest.pt", frozen)
+    main(
+        [
+            "fork",
+            str(finished_run),
+            "exploiter",
+            "--set",
+            f'fixed_opponents=["{frozen}"]',
+            "total_steps=1200",
+        ]
+    )
+    exploiter = finished_run.parent / "exploiter"
+    try:
+        Trainer.resume(exploiter).train()
+        metrics = read_jsonl(exploiter / "metrics.jsonl")[-1]
+        assert metrics["step"] >= 1200
+        assert metrics["mixed_win_ratio"] == metrics["mixed_win_ratio"]
+        config = TrainingConfig.load(exploiter / "config.json")
+        assert config.fixed_opponents == (str(frozen),)
+    finally:
+        shutil.rmtree(exploiter)

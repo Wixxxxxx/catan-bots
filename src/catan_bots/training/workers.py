@@ -142,6 +142,7 @@ def make_env(config: TrainingConfig) -> CatanAECEnv:
         num_players=config.num_players,
         trading=DEFAULT_TRADING_RULES if config.trading else None,
         turn_limit=config.turn_limit,
+        oracle_hands=config.oracle_hands,
     )
 
 
@@ -193,6 +194,9 @@ def collect(task: CollectTask) -> tuple[RolloutBatch, RolloutStats]:
         config.baselines,
         list(task.snapshots),
         rng,
+        config.fixed_opponents,
+        config.anchor_opponents,
+        config.anchor_fraction,
     )
     return state.collector.collect(task.min_steps, sampler, rng)
 

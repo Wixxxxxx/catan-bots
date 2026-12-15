@@ -121,8 +121,13 @@ catan-bots/
 │   ├── envs/            # PettingZoo AEC environment, action table, encoder
 │   ├── training/        # self-play PPO: MLP and graph policies, rollouts,
 │   │                    #   league, trainer, CLI
-│   └── analytics/       # reports, board stats, tournaments
+│   └── analytics/       # reports, board stats, tournaments, game
+│                        #   recording, simulations, win-probability
+│                        #   timelines and dynamics, dashboard data
 ├── configs/             # training run configurations (JSON)
+├── scripts/cloud/       # push, set up, start and pull training on a cloud host
+├── dashboard/           # static strategy dashboard (HTML/CSS/JS + data/*.json)
+├── data/                # simulated games as Parquet (git-ignored)
 ├── notebooks/           # research notebooks (no production code)
 ├── tests/               # pytest suites
 └── .claude/

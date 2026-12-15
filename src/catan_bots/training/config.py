@@ -61,6 +61,10 @@ class TrainingConfig:
         update_epochs: Passes over each batch per update.
         minibatch_size: Target samples per gradient step. Each batch is split
             into equal chunks of at least this size; at least 2.
+        update_chunk_size: Samples per forward and backward pass within a
+            minibatch; 0 sends the whole minibatch at once. Gradients add up
+            over the chunks, so the update is the same; smaller chunks only
+            lower peak memory (see `PPOUpdater`).
         update_device: Where PPO updates run: `"cpu"`, `"mps"` (Apple
             GPU), `"cuda"`, or `"auto"` for the first available of `"cuda"`,
             `"mps"` and `"cpu"`. Games are always played on CPU workers; the
@@ -86,6 +90,24 @@ class TrainingConfig:
         eval_oldest_snapshot: Also evaluate against the oldest snapshot still
             in the league, which shows whether the policy beats its own
             recent past.
+        fixed_opponents: Policy files or baseline names that fill every
+            opponent seat in every training game, each seat drawn from the
+            list. Empty (the default) uses the league. Naming one frozen
+            policy trains an exploiter: a learner against three copies of
+            it, which shows whether that policy has weaknesses self-play
+            has not found. Overrides `self_play_fraction`,
+            `baseline_seat_fraction` and `baselines`.
+        anchor_opponents: Policy files or baseline names, one of which
+            takes a single seat in a share of training games (see
+            `anchor_fraction`). Used to train against a fixed rival, such
+            as a finished policy of the other architecture, while keeping
+            self-play in the other seats.
+        anchor_fraction: Share of training games in which one learner seat
+            goes to an anchor opponent, after the league has seated
+            everyone else. Skipped in games with only one learner seat.
+        oracle_hands: Show every seat its opponents' true resource hands
+            (see `catan_bots.envs.oracle`). Breaks hidden information; only
+            for measuring what card counting could be worth. MLP only.
     """
 
     run_name: str = "selfplay"
@@ -112,6 +134,7 @@ class TrainingConfig:
     max_grad_norm: float = 0.5
     update_epochs: int = 4
     minibatch_size: int = 4096
+    update_chunk_size: int = 0
     update_device: str = "cpu"
     vp_shaping: float = 0.0
     self_play_fraction: float = 0.8
@@ -125,6 +148,10 @@ class TrainingConfig:
     eval_opponents: tuple[str, ...] = ("random", "greedy_settler", "greedy_trader")
     eval_references: tuple[str, ...] = ()
     eval_oldest_snapshot: bool = False
+    fixed_opponents: tuple[str, ...] = ()
+    anchor_opponents: tuple[str, ...] = ()
+    anchor_fraction: float = 0.0
+    oracle_hands: bool = False
 
     def __post_init__(self) -> None:
         """Normalise list values to tuples and reject impossible settings.
@@ -150,15 +177,22 @@ class TrainingConfig:
             raise ValueError(f"architecture must be one of {ARCHITECTURES}.")
         if self.update_device not in UPDATE_DEVICES:
             raise ValueError(f"update_device must be one of {UPDATE_DEVICES}.")
+        if self.oracle_hands and self.architecture != "mlp":
+            raise ValueError("oracle_hands is only supported by the mlp architecture.")
         if self.graph_width < 1 or self.graph_rounds < 1:
             raise ValueError("graph_width and graph_rounds must be positive.")
         for name in (
             "self_play_fraction",
             "baseline_seat_fraction",
             "final_learning_rate_fraction",
+            "anchor_fraction",
         ):
             if not 0.0 <= getattr(self, name) <= 1.0:
                 raise ValueError(f"{name} must be between 0 and 1.")
+        if self.anchor_fraction > 0 and not self.anchor_opponents:
+            raise ValueError("anchor_fraction needs anchor_opponents.")
+        if self.update_chunk_size < 0:
+            raise ValueError("update_chunk_size cannot be negative.")
         if self.target_kl < 0:
             raise ValueError("target_kl cannot be negative.")
         if self.minibatch_size < 2:

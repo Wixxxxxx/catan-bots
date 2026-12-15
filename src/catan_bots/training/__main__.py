@@ -3,6 +3,8 @@
 Examples:
     uv run python -m catan_bots.training train --config configs/selfplay_4p.json
     uv run python -m catan_bots.training resume runs/selfplay-20261020-120000
+    uv run python -m catan_bots.training fork runs/<run> <new-name> \
+        --set learning_rate=5e-4
     uv run python -m catan_bots.training evaluate runs/<run>/checkpoints/latest.pt
     uv run python -m catan_bots.training evaluate new.pt --opponents old.pt
     uv run python -m catan_bots.training benchmark
@@ -16,13 +18,16 @@ import time
 from pathlib import Path
 from typing import Any
 
+import torch
+
 from catan_bots.training import workers
 from catan_bots.training.agents import BASELINES
 from catan_bots.training.architectures import build_policy
 from catan_bots.training.config import TrainingConfig
 from catan_bots.training.evaluator import Evaluator
 from catan_bots.training.league import load_snapshot
-from catan_bots.training.trainer import Trainer
+from catan_bots.training.surgery import save_atomically, widen_checkpoint_state
+from catan_bots.training.trainer import CHECKPOINT_NAME, Trainer, fork_run
 
 
 def parse_overrides(items: list[str]) -> dict[str, Any]:
@@ -102,6 +107,42 @@ def command_resume(args: argparse.Namespace) -> int:
         Exit status.
     """
     Trainer.resume(args.run_dir, parse_overrides(args.set)).train()
+    return 0
+
+
+def command_fork(args: argparse.Namespace) -> int:
+    """Copy a run under a new name with changed settings, without training.
+
+    The copy sits next to the original. Continue it with `resume`. The new
+    settings are checked before anything is copied, so an invalid one leaves
+    no partial fork behind. If they lengthen the observation (such as
+    `oracle_hands=true`), the copy's checkpoint is widened with zero weights
+    for the new inputs (see `catan_bots.training.surgery`), so the fork
+    starts out playing exactly like its parent.
+
+    Args:
+        args: Parsed arguments.
+
+    Returns:
+        Exit status.
+    """
+    source_config = TrainingConfig.load(args.run_dir / "config.json")
+    config = source_config.with_overrides(parse_overrides(args.set))
+    state = torch.load(
+        args.run_dir / "checkpoints" / CHECKPOINT_NAME,
+        map_location="cpu",
+        weights_only=False,
+    )
+    size = workers.make_env(config).observation_size
+    widened = size != state["policy"]["observation_size"]
+    if widened:
+        state = widen_checkpoint_state(state, size)
+    destination = fork_run(args.run_dir, args.run_dir.parent / args.name)
+    config.save(destination / "config.json")
+    if widened:
+        save_atomically(state, destination / "checkpoints" / CHECKPOINT_NAME)
+        print(f"widened the policy's input to {size} features", flush=True)
+    print(destination, flush=True)
     return 0
 
 
@@ -198,6 +239,12 @@ def build_parser() -> argparse.ArgumentParser:
     resume.add_argument("run_dir", type=Path)
     resume.add_argument("--set", nargs="*", default=[], metavar="KEY=VALUE")
     resume.set_defaults(handler=command_resume)
+
+    fork = commands.add_parser("fork", help="copy a run to continue it differently")
+    fork.add_argument("run_dir", type=Path)
+    fork.add_argument("name", help="the new run's directory name")
+    fork.add_argument("--set", nargs="*", default=[], metavar="KEY=VALUE")
+    fork.set_defaults(handler=command_fork)
 
     evaluate = commands.add_parser("evaluate", help="evaluate a checkpoint")
     evaluate.add_argument("checkpoint", type=Path)

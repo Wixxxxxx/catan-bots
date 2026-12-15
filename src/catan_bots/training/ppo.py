@@ -32,6 +32,20 @@ class PPOUpdater:
     state move there for the update and the network moves back to the CPU
     afterwards, because rollout workers and snapshots read it from the CPU.
 
+    With `config.update_chunk_size` set, each minibatch goes through the
+    network in chunks of that many samples, each with its own forward and
+    backward pass, and the gradients add up before the single step.
+    Advantages are normalised over the whole minibatch and each chunk's loss
+    is weighted by its share of the samples, so the step is the same as
+    without chunks; only peak memory falls. The graph network needs this on
+    a 24 GiB Mac, where a whole 8,192-sample minibatch used about 24 GB.
+    Every chunk is padded to exactly `update_chunk_size` samples (the
+    padding repeats a sample with zero weight), and advantages are
+    normalised on the CPU, so the device only ever sees one tensor shape.
+    The Apple GPU backend compiles and keeps a graph for every new shape;
+    with batch sizes that change each iteration, that cache grew by about
+    110 MB per iteration until the machine ran out of memory.
+
     Attributes:
         policy: The network being trained.
         config: Hyperparameters.
@@ -86,9 +100,10 @@ class PPOUpdater:
             Mean policy loss, value loss, entropy, approximate KL divergence
             and clip fraction over the minibatch steps taken, plus the
             learning rate, the number of steps taken, `kl_stopped` (1.0 if
-            the KL limit ended the update early, else 0.0) and
+            the KL limit ended the update early, else 0.0),
             `skipped_minibatches` (minibatches whose loss was not finite,
-            which are never applied).
+            which are never applied) and `explained_variance` of the
+            collecting policy's value predictions (see `explained_variance`).
         """
         self._move_to(self.device)
         tensors = self._tensors(batch)
@@ -99,8 +114,10 @@ class PPOUpdater:
         self.policy.train()
         for _ in range(self.config.update_epochs):
             for indices in self._minibatches(len(batch), rng):
-                loss, diagnostics = self._loss(tensors, indices)
-                if not torch.isfinite(loss):
+                finite, diagnostics = self._accumulate(
+                    tensors, batch.advantages, indices
+                )
+                if not finite:
                     skipped += 1
                     LOGGER.warning(
                         "Skipped a minibatch of %d with a non-finite loss.",
@@ -110,13 +127,15 @@ class PPOUpdater:
                 if self._kl_exceeded(diagnostics["approx_kl"]):
                     stopped = True
                     break
-                self._apply(loss)
+                self._step()
                 for name, value in diagnostics.items():
                     totals[name] += value
                 steps += 1
             if stopped:
                 break
+        self.optimizer.zero_grad()
         self._move_to(torch.device("cpu"))
+        self._release_device_memory()
         self.policy.eval()
         metrics = {name: value / max(steps, 1) for name, value in totals.items()}
         return {
@@ -125,6 +144,7 @@ class PPOUpdater:
             "minibatch_steps": float(steps),
             "kl_stopped": float(stopped),
             "skipped_minibatches": float(skipped),
+            "explained_variance": explained_variance(batch.values, batch.returns),
         }
 
     def _move_to(self, device: torch.device) -> None:
@@ -140,6 +160,79 @@ class PPOUpdater:
             for key, value in state.items():
                 if key != "step" and torch.is_tensor(value):
                     state[key] = value.to(device)
+
+    def _release_device_memory(self) -> None:
+        """Return the update device's cached memory to the system.
+
+        PyTorch keeps freed GPU memory cached for reuse. On Apple silicon
+        that memory is shared with the CPU, so holding it between updates
+        squeezes the rollout workers.
+        """
+        if self.device.type == "mps":
+            torch.mps.empty_cache()
+        elif self.device.type == "cuda":
+            torch.cuda.empty_cache()
+
+    def _chunks(self, indices: np.ndarray) -> list[tuple[np.ndarray, int]]:
+        """Split a minibatch into the pieces that go through the network at once.
+
+        Args:
+            indices: The minibatch's sample indices.
+
+        Returns:
+            Pieces of exactly `update_chunk_size` indices, each with how many
+            of them are real: the last piece is padded by repeating its first
+            index. With chunking off, the whole minibatch as one piece.
+        """
+        size = self.config.update_chunk_size
+        if size <= 0:
+            return [(indices, len(indices))]
+        pieces = []
+        for start in range(0, len(indices), size):
+            piece = indices[start : start + size]
+            real = len(piece)
+            if real < size:
+                piece = np.concatenate([piece, np.full(size - real, piece[0])])
+            pieces.append((piece, real))
+        return pieces
+
+    def _accumulate(
+        self,
+        tensors: dict[str, torch.Tensor],
+        advantages: np.ndarray,
+        indices: np.ndarray,
+    ) -> tuple[bool, dict[str, float]]:
+        """Compute one minibatch's gradients, chunk by chunk, without stepping.
+
+        Args:
+            tensors: The whole batch as tensors on the update device.
+            advantages: The whole batch's advantages on the CPU, for the
+                minibatch's normalisation.
+            indices: The minibatch's sample indices.
+
+        Returns:
+            Whether the minibatch's loss was finite, and its losses and
+            diagnostics, measured before any step is taken on it. The
+            gradients are left in the parameters' `.grad`; they are
+            meaningless if the loss was not finite.
+        """
+        self.optimizer.zero_grad()
+        picked = advantages[indices].astype(np.float64)
+        std = picked.std(ddof=1) if len(picked) > 1 else float("nan")
+        scale = (float(picked.mean()), float(std) + 1e-8)
+        totals = dict.fromkeys(
+            ("policy_loss", "value_loss", "entropy", "approx_kl", "clip_fraction"), 0.0
+        )
+        finite = True
+        for chunk, real in self._chunks(indices):
+            weight = real / len(indices)
+            loss, diagnostics = self._loss(tensors, chunk, real, scale)
+            finite = finite and bool(torch.isfinite(loss))
+            if finite:
+                (weight * loss).backward()
+            for name, value in diagnostics.items():
+                totals[name] += weight * value
+        return finite, totals
 
     def _kl_exceeded(self, approx_kl: float) -> bool:
         """Check a minibatch's KL divergence against the configured limit.
@@ -198,41 +291,53 @@ class PPOUpdater:
         return np.array_split(order, chunks)
 
     def _loss(
-        self, tensors: dict[str, torch.Tensor], indices: np.ndarray
+        self,
+        tensors: dict[str, torch.Tensor],
+        indices: np.ndarray,
+        real: int,
+        scale: tuple[float, float],
     ) -> tuple[torch.Tensor, dict[str, float]]:
-        """Compute one minibatch's loss with the current weights.
+        """Compute the loss of some of a minibatch's samples with the current weights.
 
         Args:
             tensors: The whole batch as tensors.
-            indices: The minibatch's sample indices.
+            indices: The samples' indices; only the first `real` count, the
+                rest are padding.
+            real: How many of `indices` are real samples.
+            scale: Mean and standard deviation (plus a small epsilon) of
+                the whole minibatch's advantages, used to normalise them.
 
         Returns:
-            The differentiable total loss, and the minibatch's losses and
-            diagnostics, measured before any step is taken on it.
+            The differentiable total loss (a mean over the real samples), and
+            their mean losses and diagnostics.
         """
+        weights = (torch.arange(len(indices), device=self.device) < real).float()
+
+        def mean(values: torch.Tensor) -> torch.Tensor:
+            return (values * weights).sum() / real
+
         index = torch.from_numpy(indices).to(self.device)
         mb = {name: tensor[index] for name, tensor in tensors.items()}
         log_probs, entropy, values = self.policy.evaluate_actions(
             mb["observations"], mb["masks"], mb["actions"]
         )
-        advantages = mb["advantages"]
-        advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
+        advantages = (mb["advantages"] - scale[0]) / scale[1]
         log_ratio = log_probs - mb["log_probs"]
         ratio = log_ratio.exp()
         clip = self.config.clip_coef
-        policy_loss = -torch.min(
-            ratio * advantages, ratio.clamp(1 - clip, 1 + clip) * advantages
-        ).mean()
-        value_loss = 0.5 * (values - mb["returns"]).pow(2).mean()
-        entropy_mean = entropy.mean()
+        policy_loss = -mean(
+            torch.min(ratio * advantages, ratio.clamp(1 - clip, 1 + clip) * advantages)
+        )
+        value_loss = 0.5 * mean((values - mb["returns"]).pow(2))
+        entropy_mean = mean(entropy)
         loss = (
             policy_loss
             + self.config.value_coef * value_loss
             - self.config.entropy_coef * entropy_mean
         )
         with torch.no_grad():
-            approx_kl = ((ratio - 1) - log_ratio).mean()
-            clip_fraction = ((ratio - 1).abs() > clip).float().mean()
+            approx_kl = mean((ratio - 1) - log_ratio)
+            clip_fraction = mean(((ratio - 1).abs() > clip).float())
         return loss, {
             "policy_loss": policy_loss.item(),
             "value_loss": value_loss.item(),
@@ -241,16 +346,32 @@ class PPOUpdater:
             "clip_fraction": clip_fraction.item(),
         }
 
-    def _apply(self, loss: torch.Tensor) -> None:
-        """Take one clipped gradient step on a minibatch loss.
-
-        Args:
-            loss: The loss returned by `_loss`.
-        """
-        self.optimizer.zero_grad()
-        loss.backward()
+    def _step(self) -> None:
+        """Take one clipped gradient step with the accumulated gradients."""
         nn.utils.clip_grad_norm_(self.policy.parameters(), self.config.max_grad_norm)
         self.optimizer.step()
+
+
+def explained_variance(values: np.ndarray, returns: np.ndarray) -> float:
+    """Measure how much of the returns' variance the value predictions explain.
+
+    A diagnostic of the critic: 1.0 means it predicts every return exactly,
+    0.0 means it does no better than predicting their mean, and negative
+    values mean it does worse. A critic stuck low while the policy is still
+    changing suggests the network lacks capacity or inputs.
+
+    Args:
+        values: Value predictions made while collecting, shape `(N,)`.
+        returns: The returns they predict, shape `(N,)`.
+
+    Returns:
+        `1 - Var(returns - values) / Var(returns)`, or NaN if the returns
+        have no variance.
+    """
+    variance = float(np.var(returns))
+    if variance == 0.0:
+        return float("nan")
+    return 1.0 - float(np.var(returns - values)) / variance
 
 
 def resolve_device(name: str) -> torch.device:

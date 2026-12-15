@@ -131,12 +131,23 @@ class LineupSampler:
     are no snapshots yet), else by a past snapshot. At least one seat is
     always the learner.
 
+    With `fixed_opponents`, every game instead has one learner seat, chosen
+    at random, and every other seat is drawn from that list.
+
+    With `anchor_opponents`, a share `anchor_fraction` of the league's
+    lineups then hand one learner seat, chosen at random, to an opponent
+    drawn from that list, as long as another learner seat remains.
+
     Attributes:
         num_players: Seats per game.
         self_play_fraction: Share of games with the learner in every seat.
         baseline_seat_fraction: Share of replaced seats given to baselines.
         baselines: Baseline names to draw from.
         snapshots: Snapshot paths to draw from.
+        fixed_opponents: Opponents that fill every non-learner seat; empty
+            to use the league.
+        anchor_opponents: Opponents that may take one learner seat.
+        anchor_fraction: Share of lineups that seat an anchor opponent.
     """
 
     def __init__(
@@ -147,6 +158,9 @@ class LineupSampler:
         baselines: tuple[str, ...],
         snapshots: list[str],
         rng: np.random.Generator,
+        fixed_opponents: tuple[str, ...] = (),
+        anchor_opponents: tuple[str, ...] = (),
+        anchor_fraction: float = 0.0,
     ) -> None:
         """Configure the sampler.
 
@@ -157,6 +171,11 @@ class LineupSampler:
             baselines: Baseline names to draw from.
             snapshots: Snapshot paths to draw from.
             rng: Generator for the draws.
+            fixed_opponents: Baseline names or policy files that fill every
+                non-learner seat; empty to use the league.
+            anchor_opponents: Baseline names or policy files that may take
+                one learner seat.
+            anchor_fraction: Share of lineups that seat an anchor opponent.
         """
         self.num_players = num_players
         self.self_play_fraction = self_play_fraction
@@ -164,9 +183,25 @@ class LineupSampler:
         self.baselines = baselines
         self.snapshots = snapshots
         self.rng = rng
+        self.fixed_opponents = fixed_opponents
+        self.anchor_opponents = anchor_opponents
+        self.anchor_fraction = anchor_fraction
 
     def sample(self) -> list[SeatPlan]:
         """Draw one game's seating.
+
+        Returns:
+            A plan per seat, indexed like the environment's agents.
+        """
+        if self.fixed_opponents:
+            return self._fixed_lineup()
+        lineup = self._league_lineup()
+        if self.anchor_opponents and self.rng.random() < self.anchor_fraction:
+            self._seat_anchor(lineup)
+        return lineup
+
+    def _league_lineup(self) -> list[SeatPlan]:
+        """Draw a seating from self-play, snapshots and baselines.
 
         Returns:
             A plan per seat, indexed like the environment's agents.
@@ -178,6 +213,31 @@ class LineupSampler:
         replaced = int(self.rng.integers(1, self.num_players))
         for seat in self.rng.choice(self.num_players, size=replaced, replace=False):
             lineup[seat] = self._opponent()
+        return lineup
+
+    def _seat_anchor(self, lineup: list[SeatPlan]) -> None:
+        """Give one learner seat to an anchor opponent, keeping another learner.
+
+        Args:
+            lineup: The seating to change in place.
+        """
+        learners = [seat for seat, plan in enumerate(lineup) if plan.is_learner]
+        if len(learners) < 2:
+            return
+        seat = int(self.rng.choice(learners))
+        lineup[seat] = opponent_plan(str(self.rng.choice(self.anchor_opponents)))
+
+    def _fixed_lineup(self) -> list[SeatPlan]:
+        """Seat one learner at random and fixed opponents everywhere else.
+
+        Returns:
+            A plan per seat, indexed like the environment's agents.
+        """
+        lineup = [
+            opponent_plan(str(self.rng.choice(self.fixed_opponents)))
+            for _ in range(self.num_players)
+        ]
+        lineup[int(self.rng.integers(self.num_players))] = SeatPlan(LEARNER)
         return lineup
 
     def _opponent(self) -> SeatPlan:
@@ -210,11 +270,13 @@ class OpponentFactory:
         self.max_cached = max_cached
         self._policies: dict[str, ActorCritic] = {}
 
-    def build(self, plan: SeatPlan) -> Agent:
+    def build(self, plan: SeatPlan, deterministic: bool = False) -> Agent:
         """Create the agent for a non-learner seat.
 
         Args:
             plan: A snapshot or baseline plan.
+            deterministic: Make a snapshot's policy take its most likely
+                action instead of sampling; baselines ignore it.
 
         Returns:
             A fresh agent for one game.
@@ -223,7 +285,7 @@ class OpponentFactory:
             ValueError: If asked to build the learner, which the caller plays.
         """
         if plan.kind == SNAPSHOT:
-            return PolicyAgent(self._policy(plan.name))
+            return PolicyAgent(self._policy(plan.name), deterministic)
         if plan.kind == BASELINE:
             return make_baseline(plan.name)
         raise ValueError("The learner seat is played by the caller.")
