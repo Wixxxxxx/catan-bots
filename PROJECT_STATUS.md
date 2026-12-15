@@ -4,9 +4,8 @@ The current state of catan-bots for the next session: read this first, and
 update it before finishing any prompt that changes something (see
 [CLAUDE.md](CLAUDE.md#project-status-log)).
 
-**Last updated:** 2026-12-15, by Claude, when merging `lab/whatif` into
-`main` as PR #6 (the user authorised commits, pushes, PRs and merges with
-`gh`, at `/opt/homebrew/bin/gh`), for the Render static site.
+**Last updated:** 2026-12-15, by Claude, after the Catan Lab went live on
+Render (PR #6 merged as `429a7e0`).
 
 ## Status
 
@@ -105,10 +104,15 @@ update it before finishing any prompt that changes something (see
   also returned to the system after each update. Measured 2026-12-14 on the synthetic 65,536-decision graph
   update: 13 s with chunks of 2,048 (peak 4.6 GB) or 1,024, and 13 s with
   no chunks (peak 10.4 GB) when the machine is not short of memory.
-- **Render static site "catan lab"** (2026-12-15, being set up by the user
-  in workspace "My Workspace"): publish directory `dashboard`, no build
-  command, root directory empty, deploying from `main`, which has
-  `dashboard/data/` once PR #6 is merged.
+- **Catan Lab is live at https://catan-bots.onrender.com** (2026-12-15):
+  Render static site `catan-bots` (service `srv-dcgqea7avr4c73cm9da0`,
+  workspace "My Workspace"), publish directory `dashboard`, deploying from
+  `main` on every push. The deploy of PR #6 went live in about 40 seconds
+  and serves both datasets; the Lab and the classic report load in a
+  headless browser with no console errors. Render auto-filled the build
+  command `uv sync --frozen && uv cache prune --ci`; the site needs no
+  build, so it can be cleared in the service's settings (the Render tools
+  here cannot change it).
 - **Insight cards moved to the top** (2026-12-15, at the user's request):
   one compact row under the menu bar (number and headline; full text on
   hover and in the inspector), no scrolling; checked at 1280, 1440 and
@@ -640,8 +644,8 @@ baseline. That's one seed over a short run, so it settles nothing.
 6. **Optionally, a longer exploiter at a middle rate** (5e-5 to 1e-4, 50M+
    decisions, about 1.5 hours at 10k decisions/s) to make the "no weakness"
    finding firmer.
-7. **Check the Render site's first deploy** once the user has saved the
-   service (it was not in the account yet when PR #6 was merged).
+7. **Clear the Render build command** (user, in the dashboard): the
+   site is static files and needs no build.
 8. **Graph network speed.** The memory problem is fixed with
    `update_chunk_size` (see Status). The update still takes about 13 s of
    each 21 to 23 s iteration; nearly all of it is the network's forward and
