@@ -16,3 +16,6 @@ build/
 
 # Training runs (checkpoints, logs, TensorBoard)
 runs/
+
+# Simulated games for the dashboard (Parquet tables)
+data/
