@@ -826,6 +826,11 @@ body[data-mode="replay"] #map {
   flex: 1;
 }
 
+.where-event,
+#play {
+  white-space: nowrap;
+}
+
 .where-event {
   font-family: var(--mono);
   font-size: 11px;
