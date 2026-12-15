@@ -1103,3 +1103,157 @@ ol.path .t {
 ol.path button.current {
   border-color: var(--accent);
 }
+
+/* ---------- touch, tablets and phones ---------- */
+
+.hint .touch {
+  display: none;
+}
+
+@media (hover: none) {
+  .hint .mouse {
+    display: none;
+  }
+
+  .hint .touch {
+    display: inline;
+  }
+}
+
+@media (max-width: 1180px) {
+  /* One column: the board and its chart first, then the inspector, then controls. */
+  .stage {
+    order: 1;
+  }
+
+  .inspector {
+    order: 2;
+  }
+
+  .rail {
+    order: 3;
+  }
+
+  .rail,
+  .inspector {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+
+  #map,
+  body[data-mode="replay"] #map {
+    height: auto;
+    aspect-ratio: 1 / 1;
+    max-height: 72vh;
+  }
+}
+
+@media (max-width: 720px) {
+  .topbar {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    padding: 10px 14px;
+  }
+
+  .topbar .meta,
+  .topbar .spacer,
+  .picker .hud {
+    display: none;
+  }
+
+  .modes button {
+    padding: 6px 10px;
+  }
+
+  .picker {
+    flex: 1 1 160px;
+    min-width: 0;
+  }
+
+  .picker select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .insight-strip {
+    padding: 10px 14px 0;
+  }
+
+  .insight-strip .cards {
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  }
+
+  .lab {
+    padding: 10px 14px 16px;
+    gap: 12px;
+  }
+
+  .map-frame {
+    padding: 4px;
+  }
+
+  .map-frame .hud.corner {
+    position: static;
+    padding: 6px 8px 0;
+  }
+
+  .map-frame .hud.corner-right {
+    display: none;
+  }
+
+  .map-frame .hint {
+    position: static;
+    padding: 0 8px 6px;
+  }
+
+  .timeline {
+    padding: 10px 12px 6px;
+  }
+
+  .timeline-head {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+  }
+
+  .timeline-head .spacer {
+    display: none;
+  }
+
+  .panel-section {
+    padding: 12px 14px;
+  }
+
+  .inspector h2 {
+    font-size: 19px;
+  }
+
+  .big-stats .value {
+    font-size: 22px;
+  }
+
+  .odds {
+    grid-template-columns: 12px 58px 1fr 38px 42px;
+    gap: 6px;
+  }
+
+  .path-table {
+    font-size: 11px;
+  }
+
+  .path-table th,
+  .path-table td {
+    padding: 4px 3px;
+  }
+}
+
+@media (max-width: 720px) {
+  .insight-strip > .hud .wide {
+    display: none;
+  }
+
+  .insight-strip .play strong {
+    -webkit-line-clamp: 2;
+  }
+}

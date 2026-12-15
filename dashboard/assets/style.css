@@ -574,3 +574,51 @@ footer {
   opacity: 0.45;
   transition: opacity 120ms;
 }
+
+/* ---------- phones ---------- */
+
+@media (max-width: 720px) {
+  .masthead-inner {
+    padding: 18px 14px 14px;
+  }
+
+  .brand h1 {
+    font-size: 22px;
+  }
+
+  .dataset-picker,
+  .dataset-picker select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  main {
+    padding: 16px 14px 40px;
+  }
+
+  .grid,
+  .grid.wide,
+  .takeaways {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tile .value {
+    font-size: 22px;
+  }
+
+  .card {
+    padding: 14px 12px 12px;
+  }
+
+  .board-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  footer {
+    padding: 0 14px 32px;
+  }
+}

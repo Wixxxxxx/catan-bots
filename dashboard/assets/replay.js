@@ -468,7 +468,7 @@
     play.onclick = () => (timer ? stop() : playOn());
     document.getElementById("where-event").textContent = `Turn ${current().turn} · event ${state.index + 1} of ${r.events.length}`;
 
-    const width = Math.max(400, box.clientWidth), height = 170, top = 10, bottom = 22, left = 34, right = 10;
+    const width = Math.max(300, box.clientWidth), height = 170, top = 10, bottom = 22, left = 34, right = 10;
     const s = svg("svg", { viewBox: `0 0 ${width} ${height}`, height, role: "img", "aria-label": "Win probability through the game" }, box);
     const n = r.events.length;
     const x = (i) => left + (i / Math.max(n - 1, 1)) * (width - left - right);

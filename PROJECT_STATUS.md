@@ -4,8 +4,8 @@ The current state of catan-bots for the next session: read this first, and
 update it before finishing any prompt that changes something (see
 [CLAUDE.md](CLAUDE.md#project-status-log)).
 
-**Last updated:** 2026-12-15, by Claude, after the Catan Lab went live on
-Render (PR #6 merged as `429a7e0`).
+**Last updated:** 2026-12-15, by Claude, after making the dashboard work on
+phones (pushed straight to `main` at the user's request).
 
 ## Status
 
@@ -113,6 +113,15 @@ Render (PR #6 merged as `429a7e0`).
   command `uv sync --frozen && uv cache prune --ci`; the site needs no
   build, so it can be cleared in the service's settings (the Render tools
   here cannot change it).
+- **Phone and tablet layouts** (2026-12-15, at the user's request): below
+  1,180 px the Lab is one column with the board and its chart first, then
+  the inspector, then the controls, with no sticky or nested scrolling;
+  the board keeps a square frame. Below 720 px the menu bar wraps onto two
+  rows, labels shorten, and insight headlines clamp to two lines. On
+  touch screens the hint says "Tap" instead of keys and clicks. The
+  classic report stacks to one column. Checked in a headless browser at
+  360, 390 and 768 px (touch) and 1,440 px: no horizontal overflow and no
+  console errors on either page.
 - **Insight cards moved to the top** (2026-12-15, at the user's request):
   one compact row under the menu bar (number and headline; full text on
   hover and in the inspector), no scrolling; checked at 1280, 1440 and
