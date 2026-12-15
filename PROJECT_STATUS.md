@@ -4,9 +4,9 @@ The current state of catan-bots for the next session: read this first, and
 update it before finishing any prompt that changes something (see
 [CLAUDE.md](CLAUDE.md#project-status-log)).
 
-**Last updated:** 2026-12-15, by Claude, after moving the Lab's insight
-cards under the menu bar and pushing `lab/whatif` for the Render site
-(`main` has PR #5 merged as `f13481c`).
+**Last updated:** 2026-12-15, by Claude, when merging `lab/whatif` into
+`main` as PR #6 (the user authorised commits, pushes, PRs and merges with
+`gh`, at `/opt/homebrew/bin/gh`), for the Render static site.
 
 ## Status
 
@@ -107,9 +107,8 @@ cards under the menu bar and pushing `lab/whatif` for the Render site
   no chunks (peak 10.4 GB) when the machine is not short of memory.
 - **Render static site "catan lab"** (2026-12-15, being set up by the user
   in workspace "My Workspace"): publish directory `dashboard`, no build
-  command, root directory empty. It can only serve `dashboard/data/`
-  from a branch that has it: `lab/whatif` (pushed 2026-12-15) does; `main`
-  will once `lab/whatif` is merged.
+  command, root directory empty, deploying from `main`, which has
+  `dashboard/data/` once PR #6 is merged.
 - **Insight cards moved to the top** (2026-12-15, at the user's request):
   one compact row under the menu bar (number and headline; full text on
   hover and in the inspector), no scrolling; checked at 1280, 1440 and
@@ -641,8 +640,8 @@ baseline. That's one seed over a short run, so it settles nothing.
 6. **Optionally, a longer exploiter at a middle rate** (5e-5 to 1e-4, 50M+
    decisions, about 1.5 hours at 10k decisions/s) to make the "no weakness"
    finding firmer.
-7. **Merge `lab/whatif` into `main`** (the user merges PRs), so the Render
-   site can deploy from `main`.
+7. **Check the Render site's first deploy** once the user has saved the
+   service (it was not in the account yet when PR #6 was merged).
 8. **Graph network speed.** The memory problem is fixed with
    `update_chunk_size` (see Status). The update still takes about 13 s of
    each 21 to 23 s iteration; nearly all of it is the network's forward and
