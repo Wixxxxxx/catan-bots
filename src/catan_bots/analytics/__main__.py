@@ -21,6 +21,8 @@ from pathlib import Path
 
 from catan_bots.analytics.insights import InsightBuilder, write_dataset
 from catan_bots.analytics.simulation import SimulationConfig, simulate
+from catan_bots.analytics.whatif import WhatIfConfig
+from catan_bots.analytics.whatif import run as run_whatif
 
 DASHBOARD = Path("dashboard")
 
@@ -57,11 +59,35 @@ def command_insights(args: argparse.Namespace) -> int:
     Returns:
         Exit status.
     """
-    insights = InsightBuilder.from_directory(args.simulation).build(
+    insights = InsightBuilder.from_directory(args.simulation, args.whatif).build(
         title=args.title or args.name
     )
     path = write_dataset(args.dashboard / "data", args.name, insights)
     print(f"wrote {path} ({insights['meta']['games']:,} games)", flush=True)
+    return 0
+
+
+def command_whatif(args: argparse.Namespace) -> int:
+    """Play out candidate moves at key moments of a simulation's sample games.
+
+    Args:
+        args: Parsed arguments.
+
+    Returns:
+        Exit status.
+    """
+    builder = InsightBuilder.from_directory(args.simulation)
+    replays = builder.dynamics().replays(builder.sample_game_ids()[: args.games])
+    seeds = dict(builder.games.select("game", "seed").iter_rows())
+    config = WhatIfConfig(
+        policy=args.policy,
+        playouts=args.playouts,
+        top=args.top,
+        swings=args.swings,
+        workers=args.workers,
+    )
+    frame = run_whatif(config, replays, seeds, args.output)
+    print(f"played out {frame.height} candidates into {args.output}", flush=True)
     return 0
 
 
@@ -116,7 +142,21 @@ def build_parser() -> argparse.ArgumentParser:
     ins.add_argument("--name", required=True, help="dataset id (file name)")
     ins.add_argument("--title", help="dataset name shown in the dashboard")
     ins.add_argument("--dashboard", type=Path, default=DASHBOARD)
+    ins.add_argument("--whatif", type=Path, help="what-if results to attach")
     ins.set_defaults(handler=command_insights)
+
+    wi = commands.add_parser("whatif", help="play out candidate moves at key moments")
+    wi.add_argument(
+        "simulation", type=Path, help="simulation recorded with --evaluator"
+    )
+    wi.add_argument("--policy", required=True, help="the policy that played it")
+    wi.add_argument("--output", type=Path, required=True)
+    wi.add_argument("--games", type=int, default=24, help="sample games to analyse")
+    wi.add_argument("--playouts", type=int, default=200)
+    wi.add_argument("--top", type=int, default=4)
+    wi.add_argument("--swings", type=int, default=5)
+    wi.add_argument("--workers", type=int, default=8)
+    wi.set_defaults(handler=command_whatif)
 
     serve = commands.add_parser("serve", help="serve the dashboard locally")
     serve.add_argument("--port", type=int, default=8000)

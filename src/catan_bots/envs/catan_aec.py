@@ -1,5 +1,6 @@
 """A PettingZoo AEC environment for 2-, 3- and 4-player Catan."""
 
+import random
 from typing import Any, ClassVar
 
 import numpy as np
@@ -271,6 +272,24 @@ class CatanAECEnv(AECEnv):
             self.game = self._factory.create(seed)
         self._auto_resolve_discards()
         self._load_decision()
+
+    def reseed(self, seed: int) -> None:
+        """Give the game in progress a fresh random future, keeping its position.
+
+        For branching playouts from one position: a copied environment
+        carries its parent's random stream, so every copy would roll the
+        same dice. This replaces the stream (dice, robber steals, random
+        discards) with one seeded from `seed`, and reshuffles the
+        development cards still in the deck, whose order is otherwise fixed
+        when the game starts. Copies reseeded alike see the same dice while
+        their players act alike.
+
+        Args:
+            seed: Seed of the new stream.
+        """
+        self._random.state = random.Random(seed).getstate()
+        with self._random.active():
+            random.shuffle(self.game.state.development_listdeck)
 
     def step(self, action: int | None) -> None:
         """Apply the deciding agent's action and advance to the next decision.

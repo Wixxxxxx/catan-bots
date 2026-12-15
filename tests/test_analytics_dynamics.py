@@ -1,6 +1,7 @@
 """Tests for timeline recording and the win-probability dynamics built on it."""
 
 import math
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -8,6 +9,7 @@ import polars as pl
 import pytest
 import torch
 
+from catan_bots.analytics import simulation
 from catan_bots.analytics.dynamics import (
     DynamicsBuilder,
     WinCalibration,
@@ -183,3 +185,13 @@ def test_compact_keeps_seat_and_node_zero() -> None:
     compact = _compact(event)
     assert compact["other"] == 0 and compact["node"] == 0
     assert "road" not in compact and "edge" not in compact and "initial" not in compact
+
+
+def test_a_workers_first_game_replays_like_any_other(evaluator: Path) -> None:
+    """Loading the policy must not shift the first game's random draws."""
+    config = SimulationConfig(seats=(str(evaluator),), games=1, turn_limit=40)
+    simulation._init_worker(asdict(config))
+    _, (fresh,) = simulation._play_chunk(simulation.Chunk(0, 0, 1))
+    _, (cached,) = simulation._play_chunk(simulation.Chunk(0, 0, 1))
+    assert fresh.game == cached.game
+    assert fresh.players == cached.players

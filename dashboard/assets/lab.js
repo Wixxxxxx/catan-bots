@@ -695,7 +695,8 @@
     state.data.takeaways.forEach((t, i) => {
       const b = h("button", "play");
       b.type = "button";
-      b.append(h("span", "num", `PLAY ${String(i + 1).padStart(2, "0")}`), h("strong", "", t.headline), h("span", "", t.detail));
+      b.title = t.detail;
+      b.append(h("span", "num", `PLAY ${String(i + 1).padStart(2, "0")}`), h("strong", "", t.headline));
       b.addEventListener("click", () => playAction(t));
       box.appendChild(b);
     });

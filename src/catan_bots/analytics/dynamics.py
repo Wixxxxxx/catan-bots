@@ -365,7 +365,9 @@ class DynamicsBuilder:
 
         Returns:
             The rows with `p_before_<seat>`, `p_after_<seat>`, `stage`,
-            `ends_game`, `actor_delta` and `other_delta`.
+            `ends_game`, `actor_delta`, `other_delta` and `moved` (the
+            probability that changed hands: half the sum of every seat's
+            absolute change).
         """
         events = events.sort("game", "seq")
         last = events.group_by("game").agg(pl.col("seq").max().alias("last_seq"))
@@ -411,6 +413,11 @@ class DynamicsBuilder:
         return events.with_columns(
             actor_delta=pl.coalesce(seat_delta),
             other_delta=pl.coalesce(other_delta),
+            moved=0.5
+            * pl.sum_horizontal(
+                (pl.col(f"p_after_{s}") - pl.col(f"p_before_{s}")).abs()
+                for s in range(SEATS)
+            ),
         )
 
     # ---------- sections ----------
@@ -439,9 +446,8 @@ class DynamicsBuilder:
     def impact(self) -> dict[str, Any]:
         """How much each kind of event moves win probability, by stage.
 
-        `moved` is the probability that changed hands (half the sum of every
-        seat's absolute change); `actor` is the acting seat's change;
-        `other` the victim's or trade partner's.
+        `moved` is the probability that changed hands; `actor` is the acting
+        seat's change; `other` the victim's or trade partner's.
 
         Returns:
             `by_kind` (kind and stage), and special cases: Largest Army and
@@ -449,14 +455,7 @@ class DynamicsBuilder:
             development cards by the card drawn, robber steals from the
             leader or not, and trades by stage and by what was traded.
         """
-        ev = self.events.with_columns(
-            moved=0.5
-            * pl.sum_horizontal(
-                (pl.col(f"p_after_{s}") - pl.col(f"p_before_{s}")).abs()
-                for s in range(SEATS)
-            )
-        )
-        self.events = ev
+        ev = self.events
         return {
             "by_kind": _summary(ev, ["kind", "stage"]),
             "by_kind_all": _summary(ev, ["kind"]),
@@ -1593,6 +1592,7 @@ def dynamics_takeaways(d: dict[str, Any]) -> list[dict[str, str]]:
         `headline` and `detail`.
     """
     found: list[dict[str, str] | None] = [
+        _whatif_takeaway(d.get("whatif")),
         _decided_takeaway(d["turning_points"]),
         _comeback_takeaway(d["comebacks"]),
         _road_takeaway(d["impact"]["captures"], d["pivots"]["road"]),
@@ -1603,6 +1603,38 @@ def dynamics_takeaways(d: dict[str, Any]) -> list[dict[str, str]]:
         _robber_takeaway(d["impact"]["robber"]),
     ]
     return [f for f in found if f is not None]
+
+
+def _whatif_takeaway(w: dict[str, Any] | None) -> dict[str, str] | None:
+    """How good the bot's own moves were at key moments, by playouts.
+
+    Args:
+        w: The what-if summary, or `None` when no playouts were run.
+
+    Returns:
+        The finding, or `None` if there are no playouts.
+    """
+    if not w or not w.get("positions"):
+        return None
+    reasons = {r["reason"]: r for r in w["by_reason"]}
+    opening = reasons.get("opening")
+    later = [r for k, r in reasons.items() if k != "opening"]
+    later_n = sum(r["n"] for r in later)
+    later_rate = sum(r["clearly_better"] * r["n"] for r in later) / max(later_n, 1)
+    if opening is None:
+        return None
+    return {
+        "view": "whatif",
+        "headline": "The bot's weak spot is its opening",
+        "detail": (
+            f"Each move the bot considered at {w['positions']} key moments was played "
+            f"out {w['playouts']} times from the identical position. A clearly better "
+            f"first settlement existed in {100 * opening['clearly_better']:.0f}% of "
+            f"openings; later, at the biggest swings and decisive moments, in only "
+            f"{100 * later_rate:.0f}%. When a better move existed it was worth "
+            f"{_pts(w['gain_when_clear'])} on average."
+        ),
+    }
 
 
 def _decided_takeaway(tp: dict[str, Any]) -> dict[str, str] | None:
